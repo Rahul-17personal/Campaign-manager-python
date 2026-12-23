@@ -34,6 +34,7 @@ class Campaign(Base):
     channel: Mapped[str] = mapped_column(String(20), default="EMAIL")
     status: Mapped[str] = mapped_column(String(30), default="DRAFT", index=True)
     filters: Mapped[dict] = mapped_column(JSON, default=dict)
+    salesforce_fields: Mapped[dict] = mapped_column(JSON, default=dict)
     lookback_days: Mapped[int] = mapped_column(Integer, default=90)
     salesforce_campaign_id: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
     sync_status: Mapped[str] = mapped_column(String(20), default="PENDING")
