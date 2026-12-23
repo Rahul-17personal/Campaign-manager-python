@@ -226,8 +226,13 @@ function initDiscoveryMultiSelects() {
 
 function industryValuesFromGroups() {
   const chosenGroups = selectedValues("industryGroups");
-  const mapped = chosenGroups.flatMap(group => INDUSTRY_GROUP_MAP[group] || []);
-  return [...new Set([...mapped, ...selectedValues("industries")])];
+  const grouped = Object.values(INDUSTRY_GROUP_MAP).flat();
+  const otherIndustries = dependentFilterOptions.industries.filter(industry => !grouped.includes(industry));
+  const mapped = chosenGroups.flatMap(group => group === "Other" ? otherIndustries : (INDUSTRY_GROUP_MAP[group] || []));
+  const selected = [...new Set([...mapped, ...selectedValues("industries")])];
+  const allAvailable = dependentFilterOptions.industries;
+  if (allAvailable.length && allAvailable.every(industry => selected.includes(industry))) return [];
+  return selected;
 }
 
 function accountFilters() {
@@ -236,7 +241,7 @@ function accountFilters() {
     industry_group: "",
     team: byId("team")?.value || "",
     campaign_type: byId("campaign-type")?.value || "",
-    country: selectedValues("countries").join(","),
+    country: selectedValues("countries").length === dependentFilterOptions.countries.length ? "" : selectedValues("countries").join(","),
     state: "",
     time_zone: "",
     hq_region: "",
@@ -564,7 +569,27 @@ byId("select-all-accounts")?.addEventListener("change", event => {
 byId("prompt-example")?.addEventListener("click",()=>{if(byId("campaign-prompt"))byId("campaign-prompt").value="Technology companies in the US and UK, with no recent engagement in the last 90 days.";});
 byId("reset-discovery-filters")?.addEventListener("click",()=>{["team","campaign-type","country","industry-group","industry","state","time-zone","hq-region"].forEach(id=>{if(byId(id))byId(id).value="";});if(byId("lookback-days"))byId("lookback-days").value="90";loadFilterOptions();});
 byId("select-all-accounts")?.addEventListener("change",event=>{const checked=event.target.checked;document.querySelectorAll("#account-rows tr[data-account-id]:not([hidden])").forEach(row=>{const box=row.querySelector('input[type="checkbox"]');if(box)box.checked=checked;if(checked)selectedAccountIds.add(row.dataset.accountId);else selectedAccountIds.delete(row.dataset.accountId);});accountSummary();});
-byId("parse-campaign-prompt")?.addEventListener("click",async()=>{const button=byId("parse-campaign-prompt"),prompt=byId("campaign-prompt")?.value.trim();if(!prompt)return setMessage("ai-prompt-message","Describe the audience first.",true);button.disabled=true;button.textContent="Generating…";try{const f=await jsonFetch("/api/campaigns/parse",{method:"POST",body:JSON.stringify({prompt})});const map={industry:(f.industries||[]).join(", "),"industry-group":(f.industryGroups||[]).join(", "),team:f.team||"","campaign-type":f.campaignType||"",country:(f.countries||[]).join(", "),state:(f.states||[]).join(", "),"time-zone":(f.timeZones||[]).join(", "),"hq-region":(f.hqRegions||[]).join(", ")};for(const [id,value] of Object.entries(map))if(byId(id))byId(id).value=value;lookbackDays=Number(f.lookbackDays||90);if(byId("lookback-days"))byId("lookback-days").value=lookbackDays;setMessage("ai-prompt-message","Filters generated. Review them, then search Salesforce accounts.");await loadFilterOptions();}catch(error){setMessage("ai-prompt-message",error.message,true);}finally{button.disabled=false;button.textContent="Generate filters";}});
+byId("parse-campaign-prompt")?.addEventListener("click",async()=>{
+ const button=byId("parse-campaign-prompt"),prompt=byId("campaign-prompt")?.value.trim();
+ if(!prompt)return setMessage("ai-prompt-message","Describe the audience first.",true);
+ button.disabled=true;button.textContent="Generating…";
+ try{
+  const f=await jsonFetch("/api/campaigns/parse",{method:"POST",body:JSON.stringify({prompt})});
+  if(byId("team"))byId("team").value=f.team||"";
+  if(byId("campaign-type"))byId("campaign-type").value=f.campaignType||"";
+  lookbackDays=Number(f.lookbackDays||90);
+  if(byId("lookback-days"))byId("lookback-days").value=lookbackDays;
+  setSelectedValues("countries",f.countries||[]);
+  setSelectedValues("industryGroups",f.industryGroups||[]);
+  setSelectedValues("industries",f.industries||[]);
+  await loadFilterOptions();
+  setSelectedValues("states",f.states||[]);
+  setSelectedValues("timeZones",f.timeZones||[]);
+  setSelectedValues("hqRegions",f.hqRegions||[]);
+  setMessage("ai-prompt-message","Filters generated. Review the selected values, then search Salesforce accounts.");
+ }catch(error){setMessage("ai-prompt-message",error.message,true);}
+ finally{button.disabled=false;button.textContent="✧ Suggest filters";}
+});
 
 let loadedContacts = [];
 let contactFilter = "all";
@@ -594,6 +619,10 @@ function contactIsCallEligible(contact) {
 
 function updateAudienceMetrics() {
   if (byId("audience-accounts")) byId("audience-accounts").textContent = accountTotal ? accountTotal.toLocaleString() : (loadedAccountRows.length ? loadedAccountRows.length.toLocaleString() : "—");
+  if (accountMetricsSummary) {
+    updateAudienceMetricsFromSummary(accountMetricsSummary);
+    return;
+  }
   if (byId("audience-contacts")) byId("audience-contacts").textContent = contactTotal ? contactTotal.toLocaleString() : (loadedContacts.length ? loadedContacts.length.toLocaleString() : "—");
   if (!loadedContacts.length) return;
   const engaged = loadedContacts.filter((item) => item.engaged).length;
@@ -1100,4 +1129,4 @@ async function loadReports(){
 function addReportCell(row,value){const cell=document.createElement("td");cell.textContent=value??"—";row.appendChild(cell);return cell;}
 byId("refresh-reports")?.addEventListener("click",loadReports);
 byId("report-period")?.addEventListener("change",loadReports);
-loadSavedCampaigns();loadReports();loadFilterOptions();loadCampaignMetadata();updateSelectionCounts();updateAudienceMetrics();
+initDiscoveryMultiSelects();loadSavedCampaigns();loadReports();loadFilterOptions();loadCampaignMetadata();updateSelectionCounts();updateAudienceMetrics();
