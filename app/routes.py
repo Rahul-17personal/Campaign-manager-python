@@ -2,7 +2,7 @@ import base64
 import hashlib
 import json
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
@@ -550,14 +550,169 @@ async def orum_export(campaign_id: str, request: Request, db: Session = Depends(
         item = current[saved.salesforce_contact_id]
         writer.writerow([item.get("first_name") or "", item.get("last_name") or "", item.get("mobile_phone") or "", item.get("email") or "", saved.salesforce_contact_id, item.get("salesforce_account_id") or "", campaign.salesforce_campaign_id or "", campaign.id])
     return StreamingResponse(iter([output.getvalue()]), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=" + campaign.id + "-orum.csv"})
-@router.get("/api/reports/summary")
-async def report_summary(request: Request, db: Session = Depends(get_db)):
-    user=require_user(request,db); campaigns=db.query(Campaign).filter_by(user_id=user.id).all()
-    return {"campaign_count":len(campaigns),"contact_count":sum(len(c.contacts) for c in campaigns),
-      "email_accepted":sum(1 for c in campaigns for x in c.contacts if x.email_status=="ACCEPTED"),
-      "email_failed":sum(1 for c in campaigns for x in c.contacts if x.email_status=="FAILED"),
-      "campaigns":[{"id":c.id,"name":c.name,"channel":c.channel,"status":c.status,"contacts":len(c.contacts)} for c in campaigns]}
+def _report_cutoff(period: str):
+    if period == "all":
+        return None
+    days = {"7d": 7, "30d": 30, "90d": 90}.get(period)
+    if not days:
+        raise HTTPException(422, "Report range must be 7d, 30d, 90d or all.")
+    return datetime.now(timezone.utc) - timedelta(days=days)
 
+def _report_payload(user: User, db: Session, period: str):
+    cutoff = _report_cutoff(period)
+    campaigns_query = db.query(Campaign).filter_by(user_id=user.id)
+    if cutoff:
+        campaigns_query = campaigns_query.filter(Campaign.created_at >= cutoff)
+    campaigns = campaigns_query.order_by(Campaign.created_at.desc()).all()
+    all_campaigns = db.query(Campaign).filter_by(user_id=user.id).all()
+    campaign_ids = [item.id for item in all_campaigns]
+    if not campaign_ids:
+        campaign_ids = ["__no_campaigns__"]
+
+    sends_query = db.query(EmailSendLog).filter(EmailSendLog.user_id == user.id)
+    if cutoff:
+        sends_query = sends_query.filter(EmailSendLog.created_at >= cutoff)
+    sends = sends_query.order_by(EmailSendLog.created_at.desc()).all()
+    activity_query = db.query(ActivityEvent).filter(ActivityEvent.user_id == user.id)
+    if cutoff:
+        activity_query = activity_query.filter(ActivityEvent.event_at >= cutoff)
+    activities = activity_query.order_by(ActivityEvent.event_at.desc()).limit(5000).all()
+    run_query = db.query(CampaignRun).join(Campaign, CampaignRun.campaign_id == Campaign.id).filter(Campaign.user_id == user.id)
+    if cutoff:
+        run_query = run_query.filter(CampaignRun.started_at >= cutoff)
+    runs = run_query.order_by(CampaignRun.started_at.desc()).all()
+
+    contacts = [contact for campaign in all_campaigns for contact in campaign.contacts]
+    email_accepted = sum(1 for log in sends if log.status == "ACCEPTED")
+    email_failed = sum(1 for log in sends if log.status == "FAILED")
+    email_unknown = sum(1 for log in sends if log.status in {"UNKNOWN", "SENDING"})
+    email_opened = sum(1 for event in activities if event.provider == "REPLY_IO" and event.event_type == "email_opened")
+    email_replied = sum(1 for event in activities if event.provider == "REPLY_IO" and event.event_type in {"email_replied", "contact_replied"})
+    email_clicked = sum(1 for event in activities if event.provider == "REPLY_IO" and event.event_type == "email_link_clicked")
+    email_bounced = sum(1 for event in activities if event.provider == "REPLY_IO" and event.event_type == "email_bounced")
+    opted_out = sum(1 for event in activities if event.event_type == "contact_opted_out")
+    call_events = [event for event in activities if event.provider == "ORUM"]
+    provider_counts = {}
+    event_counts = {}
+    timeline = {}
+    for event in activities:
+        provider_counts[event.provider] = provider_counts.get(event.provider, 0) + 1
+        event_counts[event.event_type] = event_counts.get(event.event_type, 0) + 1
+        key = event.event_at.date().isoformat()
+        daily = timeline.setdefault(key, {"date": key, "outlook": 0, "reply": 0, "orum": 0, "replies": 0, "opens": 0, "clicks": 0})
+        daily[event.provider.lower() if event.provider.lower() in {"outlook", "reply_io", "orum"} else "reply"] += 1 if event.provider != "REPLY_IO" else 0
+        if event.provider == "REPLY_IO":
+            daily["reply"] += 1
+        if event.event_type in {"email_replied", "contact_replied"}:
+            daily["replies"] += 1
+        if event.event_type == "email_opened":
+            daily["opens"] += 1
+        if event.event_type == "email_link_clicked":
+            daily["clicks"] += 1
+
+    campaign_rows = []
+    for campaign in campaigns:
+        campaign_contacts = campaign.contacts
+        campaign_runs = [run for run in runs if run.campaign_id == campaign.id]
+        campaign_sends = [item for item in sends if item.campaign_id == campaign.id]
+        campaign_rows.append({
+            "id": campaign.id, "name": campaign.name, "channel": campaign.channel,
+            "status": campaign.status, "archived": campaign.archived_at is not None,
+            "created_at": campaign.created_at.isoformat(),
+            "contact_count": len(campaign_contacts),
+            "account_count": len({item.salesforce_account_id for item in campaign_contacts if item.salesforce_account_id}),
+            "email_accepted": sum(1 for item in campaign_sends if item.status == "ACCEPTED"),
+            "email_failed": sum(1 for item in campaign_sends if item.status == "FAILED"),
+            "email_unknown": sum(1 for item in campaign_sends if item.status in {"UNKNOWN", "SENDING"}),
+            "call_completed": sum(1 for item in campaign_contacts if item.call_status == "COMPLETED"),
+            "call_failed": sum(1 for item in campaign_contacts if item.call_status == "FAILED"),
+            "cadence_status": campaign.cadence.status if campaign.cadence else None,
+            "cadence_runs": len(campaign_runs),
+        })
+
+    return {
+        "range": period,
+        "summary": {
+            "campaign_count": len(campaigns),
+            "total_campaign_count": len(all_campaigns),
+            "active_campaign_count": sum(1 for item in all_campaigns if item.status not in {"ARCHIVED", "COMPLETED"}),
+            "archived_campaign_count": sum(1 for item in all_campaigns if item.archived_at is not None),
+            "contact_count": len(contacts),
+            "account_count": len({item.salesforce_account_id for item in contacts if item.salesforce_account_id}),
+            "email_accepted": email_accepted,
+            "email_failed": email_failed,
+            "email_unknown": email_unknown,
+            "email_opened": email_opened,
+            "email_replied": email_replied,
+            "email_clicked": email_clicked,
+            "email_bounced": email_bounced,
+            "opted_out": opted_out,
+            "call_completed": sum(1 for item in contacts if item.call_status == "COMPLETED"),
+            "call_failed": sum(1 for item in contacts if item.call_status == "FAILED"),
+            "call_events": len(call_events),
+            "cadence_runs": len(runs),
+            "cadence_accepted": sum(run.accepted_count for run in runs),
+            "cadence_failed": sum(run.failed_count for run in runs),
+        },
+        "campaigns": campaign_rows,
+        "providers": [{"provider": key, "events": value} for key, value in sorted(provider_counts.items())],
+        "event_types": [{"event_type": key, "events": value} for key, value in sorted(event_counts.items(), key=lambda item: item[1], reverse=True)],
+        "timeline": sorted(timeline.values(), key=lambda item: item["date"]),
+        "recent_activities": [{
+            "id": item.id, "campaign_id": item.campaign_id, "provider": item.provider,
+            "event_type": item.event_type, "event_at": item.event_at.isoformat(),
+            "contact_email": item.contact_email, "contact_id": item.salesforce_contact_id,
+            "sync_status": item.sync_status, "salesforce_task_id": item.salesforce_task_id,
+            "error": (item.payload or {}).get("_sync_error"),
+        } for item in activities[:100]],
+        "cadence_runs": [{
+            "id": item.id, "campaign_id": item.campaign_id, "run_number": item.run_number,
+            "status": item.status, "trigger": item.trigger, "attempted_count": item.attempted_count,
+            "accepted_count": item.accepted_count, "failed_count": item.failed_count,
+            "skipped_count": item.skipped_count, "unknown_count": item.unknown_count,
+            "started_at": item.started_at.isoformat(),
+            "finished_at": item.finished_at.isoformat() if item.finished_at else None,
+            "error": item.error,
+        } for item in runs[:100]],
+    }
+
+@router.get("/api/reports/summary")
+async def report_summary(request: Request, period: str = Query("30d"), db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    result = _report_payload(user, db, period)
+    summary = result["summary"]
+    return {
+        "campaign_count": summary["campaign_count"],
+        "contact_count": summary["contact_count"],
+        "email_accepted": summary["email_accepted"],
+        "email_failed": summary["email_failed"],
+        "campaigns": result["campaigns"],
+        **result,
+    }
+
+@router.get("/api/reports/analytics")
+async def report_analytics(request: Request, period: str = Query("30d"), db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    return _report_payload(user, db, period)
+
+@router.get("/api/reports/export.csv")
+async def report_export(request: Request, period: str = Query("30d"), db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    result = _report_payload(user, db, period)
+    import csv
+    import io
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["Campaign", "Channel", "Campaign Status", "Salesforce Contact ID", "Account", "Contact", "Email", "Email Status", "Call Status", "Last Error"])
+    campaign_ids = [item["id"] for item in result["campaigns"]]
+    campaigns = db.query(Campaign).filter(Campaign.user_id == user.id, Campaign.id.in_(campaign_ids or ["__none__"])).all()
+    for campaign in campaigns:
+        for contact in campaign.contacts:
+            writer.writerow([campaign.name, campaign.channel, campaign.status, contact.salesforce_contact_id,
+                contact.account_name or "", " ".join(part for part in [contact.first_name, contact.last_name] if part),
+                contact.email or "", contact.email_status, contact.call_status, contact.last_error or ""])
+    return StreamingResponse(iter([output.getvalue()]), media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=campaign-manager-report-" + result["range"] + ".csv"})
 @router.get("/api/integrations/outlook/status")
 async def outlook_status(request: Request, db: Session = Depends(get_db)):
     require_user(request, db)
