@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     salesforce_api_version: str = "v65.0"
     salesforce_scopes: str = "api refresh_token openid profile email"
     sf_account_industry_field: str = "Industry"
+    sf_account_industry_group_field: str = ""
     sf_account_team_field: str = ""
     sf_account_campaign_type_field: str = ""
     sf_account_country_field: str = "Country__c"
