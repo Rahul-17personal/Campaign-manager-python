@@ -321,19 +321,19 @@ function renderAccount(row) {
   name.textContent = row.name || "Unnamed Account";
   accountName.appendChild(name);
   tr.appendChild(accountName);
-  for (const value of [
-    row.industry,
-    [row.country,row.state].filter(Boolean).join(", ") || "—",
-    row.time_zone || "—",
-    row.hq_region || "—",
-    row.contact_count,
-    row.engaged_contact_count,
-    row.not_engaged_contact_count,
-  ]) {
+  const cells = [
+    {value: row.industry},
+    {value: [row.country,row.state].filter(Boolean).join(", ") || "—"},
+    {value: row.time_zone || "—"},
+    {value: row.hq_region || "—"},
+    {value: row.contact_count},
+    {value: row.engaged_contact_count, className: "engaged-count-cell"},
+    {value: row.not_engaged_contact_count, className: "not-engaged-count-cell"},
+  ];
+  for (const item of cells) {
     const cell = document.createElement("td");
-    cell.textContent = value === null || value === undefined ? "—" : String(value);
-    if (value === row.engaged_contact_count && value !== null && value !== undefined) cell.className = "engaged-count-cell";
-    if (value === row.not_engaged_contact_count && value !== null && value !== undefined) cell.className = "not-engaged-count-cell";
+    cell.textContent = item.value === null || item.value === undefined ? "—" : String(item.value);
+    if (item.className) cell.className = item.className;
     tr.appendChild(cell);
   }
   return tr;
@@ -512,7 +512,8 @@ async function loadAccounts(next = false) {
       }
     }
     loadedAccountRows.push(...(data.records || []));
-    if (data.metrics_status === "completed" && data.metrics_summary) mergeAccountMetrics(data.metrics_summary);
+    if (accountMetricsStatus === "completed" && accountMetricsSummary) mergeAccountMetrics(accountMetricsSummary);
+    else if (data.metrics_status === "completed" && data.metrics_summary) mergeAccountMetrics(data.metrics_summary);
     accountCursor = data.next_records_url || null;
     if (byId("load-more-accounts")) byId("load-more-accounts").hidden = !accountCursor;
     accountSummary();
