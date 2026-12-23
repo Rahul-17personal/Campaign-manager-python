@@ -6,12 +6,12 @@ All work in this pass is in `Rahul-17personal/Campaign-manager-python`, branch `
 
 | Requested step | Python implementation | Verification state |
 |---|---|---|
-| 1. Scheduled cadence, pause/resume and execution recovery | Daily/weekly timezone-aware scheduling; max-run limits; separate worker; database run records and leases; atomic claims; stale-run recovery; pause/resume/cancel; UNKNOWN delivery handling; Outlook reconciliation | Regression tests added; CI verification in progress |
+| 1. Scheduled cadence, pause/resume and execution recovery | Daily/weekly timezone-aware scheduling; max-run limits; separate worker; database run records and leases; atomic claims; stale-run recovery; pause/resume/cancel; UNKNOWN delivery handling; Outlook reconciliation | CI passed on the final lifecycle-guard commit: 28 passed, 4 skipped |
 | 2. Saved campaign editing and lifecycle | Detail/read API; edit name/filter/lookback/contact set; add/remove eligible contacts; archive/restore; Salesforce sync; activity/run history | Implemented; tenant ownership/permission UAT still needed |
 | 3. Reporting and activity analytics | Date ranges; campaign/account/contact counts; Outlook accepted/failed/unknown; Reply opens/clicks/replies/bounces/opt-outs; Orum calls; cadence run counts; provider/event breakdown; timeline; CSV export | Implemented from local persisted events; accuracy depends on provider activity sync being configured |
 | 4. Frontend parity | Account-first filters incl. Industry Group; sorting/counts; prompt parsing; contacts/engagement; selection; campaign details; contact add/remove; email send; Orum export; cadence UI; reconciliation; reports; integrations | Core campaign workflows are present; pixel-perfect parity, accessibility and real-user acceptance testing remain |
-| 5. Alembic and background processing | Alembic revisions 0001–0003; versioned schema startup option; standalone APScheduler worker; PostgreSQL-ready durable state; atomic claim/quota updates; lease recovery | Clean SQLite migration is in CI; PostgreSQL deployment and multi-process load testing still required |
-| 6. Regression and live provider checks | Unit/regression suite; migration stage in CI; opt-in live tests for safe Salesforce read, Outlook flow verification, Reply identity and authenticated Orum webhook probe | Regression CI must finish green; live tests are skipped until provider credentials and endpoint are configured |
+| 5. Alembic and background processing | Alembic revisions 0001–0003; versioned schema startup option; standalone APScheduler worker; PostgreSQL-ready durable state; atomic claim/quota updates; lease recovery | Clean SQLite and PostgreSQL 16 migrations passed in CI; PostgreSQL deployment and sustained multi-process load testing still required |
+| 6. Regression and live provider checks | Unit/regression suite; migration stage in CI; opt-in live tests for safe Salesforce read, Outlook flow verification, Reply identity and authenticated Orum webhook probe | Regression CI passed (28 passed, 4 skipped); live provider probes skipped until credentials and endpoint are configured; side-effecting sandbox UAT remains outstanding |
 
 ## Important runtime behavior
 
@@ -27,6 +27,8 @@ All work in this pass is in `Rahul-17personal/Campaign-manager-python`, branch `
 
 ## External integration gates
 
+The final verified CI run reported 28 passed and 4 skipped. The skipped tests are the provider connection probes because live secrets/endpoints were not configured; no real email was sent and no provider-side CRM activity or call was created.
+
 No integration credentials or live tenant were supplied in this execution. The live tests are therefore opt-in and may report skipped. A passing local test suite or a skipped provider test does not prove that your real environment is connected.
 
 Before live outreach, perform supervised sandbox checks for:
@@ -37,7 +39,6 @@ Before live outreach, perform supervised sandbox checks for:
 
 ## Remaining production-readiness work
 
-- Run CI to green after the final commits and verify a PostgreSQL upgrade/test cycle.
-- Run concurrent worker/send load tests against PostgreSQL.
+- Run sustained concurrent worker/send load tests against PostgreSQL.
 - Set up production secrets, HTTPS, reverse-proxy redaction for the Reply callback path, backups, monitoring, log retention and alerting.
 - Complete sandbox UAT using your Salesforce and provider tenants before switching from test campaigns to real recipients.
