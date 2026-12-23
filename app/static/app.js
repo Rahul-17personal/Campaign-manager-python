@@ -110,7 +110,7 @@ function updateSelectionCounts() {
   if (byId("contact-results-summary")) byId("contact-results-summary").textContent = loadedContacts.length.toLocaleString() + " loaded of " + total.toLocaleString() + " matching contacts";
   if (byId("contact-activity-window")) byId("contact-activity-window").textContent = (Number(byId("lookback-days")?.value || 90)) + " days";
   if (byId("eligibility-lookback")) byId("eligibility-lookback").textContent = String(Number(byId("lookback-days")?.value || 90));
-  if (byId("create-campaign")) byId("create-campaign").disabled = count === 0 || count > 50 || !byId("campaign-name")?.value.trim();
+  if (byId("create-campaign")) { const fields = campaignMetadata?.fields || {}; const metaReady = Boolean(campaignMetadata?.object_createable) && (!fields.Type?.available || Boolean(byId("sf-campaign-type")?.value)) && (!fields.Status?.available || Boolean(byId("sf-campaign-status")?.value)); byId("create-campaign").disabled = count === 0 || count > 50 || !byId("campaign-name")?.value.trim() || !metaReady; }
   if (byId("load-contacts")) byId("load-contacts").disabled = selectedAccountIds.size === 0;
   document.querySelectorAll("#contact-rows input[type=checkbox]").forEach((box) => {
     if (!box.checked) box.disabled = count >= 50;
@@ -252,7 +252,7 @@ async function loadContacts(next = false) {
     for (const item of pageContacts) byIdMap.set(item.id, item);
     loadedContacts = [...byIdMap.values()];
     if (!autoSelectedInitialContacts) {
-      for (const item of pageContacts.filter((contact) => !contact.engaged && contactIsEmailEligible(contact)).slice(0, 10)) selectedContactIds.add(item.id);
+      for (const item of pageContacts.filter((contact) => !contact.engaged).slice(0, 10)) selectedContactIds.add(item.id);
       autoSelectedInitialContacts = true;
     }
     contactCursor = data.next_records_url || null;
