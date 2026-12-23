@@ -29,6 +29,7 @@
     <label>State<input id="state" list="states-list" placeholder="State__c value"><datalist id="states-list"></datalist></label>
     <label>Time zone<input id="time-zone" list="time-zones-list" placeholder="Time_zone__c value"><datalist id="time-zones-list"></datalist></label>
     <label>HQ region<input id="hq-region" list="hq-regions-list" placeholder="Account_HQ_Region_c__c"><datalist id="hq-regions-list"></datalist></label>
+    <label>Engagement days<input id="lookback-days" type="number" min="1" max="3650" value="90"></label>
   </div>
   <div class="toolbar"><div id="account-summary" class="muted">No account search has been run.</div><div class="toolbar-actions"><button class="button button-light" id="load-more-accounts" hidden>Load more</button><button class="button button-primary" id="load-contacts" disabled>Load contacts from selected accounts</button></div></div>
   <div class="table-wrap"><table><thead><tr><th><input id="select-all-accounts" type="checkbox" aria-label="Select all accounts on this page"></th><th>Account</th><th>Industry</th><th>Team</th><th>Campaign type</th><th>Country</th><th>State</th><th>Time zone</th><th>HQ region</th></tr></thead><tbody id="account-rows"><tr><td colspan="9" class="empty">Search to load matching Salesforce accounts.</td></tr></tbody></table></div>
