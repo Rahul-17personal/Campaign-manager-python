@@ -210,6 +210,7 @@ async def accounts_overview(
     limit: int = Query(100, ge=1, le=200),
     next_records_url: str = "",
     metrics_job_id: str = "",
+    lookback_days: int = Query(90, ge=1, le=3650),
     db: Session = Depends(get_db),
 ):
     user = require_user(request, db)
@@ -232,99 +233,105 @@ async def accounts_overview(
         (country, mapping["country"]), (state, mapping["state"]),
         (time_zone, mapping["time_zone"]), (hq_region, mapping["hq_region"]),
     ]
-    sort_key = sort_by.strip().lower()
-    direction = sort_order.strip().upper()
     clauses = []
-    metrics = None
+    for value, field_name in filters:
+        if not value.strip():
+            continue
+        if not field_name:
+            raise HTTPException(422, "The filter is not configured. Set the corresponding SF_ACCOUNT_*_FIELD value in .env.")
+        field_name = valid_field(field_name)
+        if field_name not in readable:
+            raise HTTPException(422, f"Salesforce field {field_name} is not readable by this user.")
+        values = list(dict.fromkeys(part.strip() for part in value.split(",") if part.strip()))
+        if len(values) == 1:
+            clauses.append(field_name + " = " + soql_literal(values[0]))
+        elif values:
+            clauses.append(field_name + " IN (" + ",".join(soql_literal(item) for item in values) + ")")
+
+    sort_key = sort_by.strip().lower()
+    sort_field = "Name" if sort_key == "name" else mapping.get(sort_key)
+    if not sort_field:
+        raise HTTPException(422, "Unsupported account sort field.")
+    sort_field = valid_field(sort_field)
+    if sort_field not in readable:
+        raise HTTPException(422, f"Salesforce field {sort_field} is not readable by this user.")
+    direction = sort_order.strip().upper()
+    if direction not in {"ASC", "DESC"}:
+        raise HTTPException(422, "Sort order must be ASC or DESC.")
+
+    cursor_data = None
     if next_records_url:
-        expected_prefix = f"/services/data/{settings.salesforce_api_version}/query/"
-        if not next_records_url.startswith(expected_prefix) or "://" in next_records_url or next_records_url.startswith("//"):
-            raise HTTPException(400, "Invalid Salesforce continuation cursor.")
+        if not next_records_url.startswith("cmcursor:"):
+            raise HTTPException(400, "Invalid Account continuation cursor. Run Find accounts again.")
         try:
-            result = await sf.request("GET", next_records_url)
+            import base64
+            token = next_records_url.removeprefix("cmcursor:")
+            raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
+            cursor_data = json.loads(raw.decode("utf-8"))
+            after_name = cursor_data.get("after_name")
+            after_id = cursor_data.get("after_id")
+            if not isinstance(after_name, str) or len(after_name) > 255:
+                raise ValueError("Invalid Account name cursor.")
+            if not isinstance(after_id, str) or not re.fullmatch(r"[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?", after_id):
+                raise ValueError("Invalid Account ID cursor.")
+            cursor_total = int(cursor_data.get("total_size"))
+            metrics_job_id = str(cursor_data.get("metrics_job_id") or "")
+            if not re.fullmatch(r"[0-9a-f-]{36}", metrics_job_id, re.IGNORECASE):
+                raise ValueError("Invalid engagement metrics cursor.")
         except Exception as exc:
-            raise HTTPException(502, "Salesforce account page failed: " + str(exc))
-        if metrics_job_id:
-            metrics = get_audience_metrics_job(metrics_job_id, user.id)
-            if metrics is None:
-                raise HTTPException(410, "The Account engagement calculation expired. Run Find accounts again.")
-    else:
-        for value, field_name in filters:
-            if not value.strip():
-                continue
-            if not field_name:
-                raise HTTPException(422, "The filter is not configured. Set the corresponding SF_ACCOUNT_*_FIELD value in .env.")
-            field_name = valid_field(field_name)
-            if field_name not in readable:
-                raise HTTPException(422, f"Salesforce field {field_name} is not readable by this user.")
-            values = list(dict.fromkeys(part.strip() for part in value.split(",") if part.strip()))
-            if len(values) == 1:
-                clauses.append(field_name + " = " + soql_literal(values[0]))
-            elif values:
-                clauses.append(field_name + " IN (" + ",".join(soql_literal(item) for item in values) + ")")
+            raise HTTPException(400, "Invalid Account continuation cursor. Run Find accounts again.") from exc
 
-        sort_key = sort_by.strip().lower()
-        sort_field = "Name" if sort_key == "name" else mapping.get(sort_key)
-        if not sort_field:
-            raise HTTPException(422, "Unsupported account sort field.")
-        sort_field = valid_field(sort_field)
-        if sort_field not in readable:
-            raise HTTPException(422, f"Salesforce sort field {sort_field} is not readable by this user.")
-        direction = sort_order.strip().upper()
-        if direction not in {"ASC", "DESC"}:
-            raise HTTPException(422, "Sort order must be ASC or DESC.")
-
-        select_fields = ["Id"] + (["Name"] if "Name" in readable else [])
-        for field_name in mapping.values():
-            if field_name and field_name in readable and field_name not in select_fields:
-                select_fields.append(field_name)
-        where = " WHERE " + " AND ".join(clauses) if clauses else ""
-        soql = "SELECT " + ", ".join(select_fields) + " FROM Account" + where
-        soql += " ORDER BY " + sort_field + " " + direction + " LIMIT " + str(limit)
-        try:
-            result = await sf.query(soql)
-        except Exception as exc:
-            raise HTTPException(502, "Salesforce account query failed: " + str(exc))
-
-        # Run engagement metrics across every Contact belonging to the matching
-        # Accounts, not only the first page of Accounts shown in the table.
-        contact_soql = (
-            "SELECT Id, AccountId FROM Contact WHERE AccountId IN "
-            "(SELECT Id FROM Account" + where + ") ORDER BY Id"
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    page_clauses = list(clauses)
+    if cursor_data:
+        page_clauses.append(
+            "(Name > " + soql_literal(after_name)
+            + " OR (Name = " + soql_literal(after_name)
+            + " AND Id > " + soql_literal(after_id) + "))"
         )
+    page_where = " WHERE " + " AND ".join(page_clauses) if page_clauses else ""
+    select_fields = ["Id"] + (["Name"] if "Name" in readable else [])
+    for field_name in mapping.values():
+        if field_name and field_name in readable and field_name not in select_fields:
+            select_fields.append(field_name)
+    soql = "SELECT " + ", ".join(select_fields) + " FROM Account" + page_where
+    soql += " ORDER BY Name ASC, Id ASC LIMIT " + str(limit + 1)
+    try:
+        result = await sf.query(soql)
+    except Exception as exc:
+        raise HTTPException(502, "Salesforce account query failed: " + str(exc))
+
+    if cursor_data:
+        total_size = cursor_total
+        metrics = get_audience_metrics_job(metrics_job_id, user.id)
+        if metrics is None:
+            raise HTTPException(410, "The Account engagement calculation expired. Run Find accounts again.")
+    else:
         try:
+            total_result = await sf.query(
+                "SELECT COUNT(Id) totalAccounts FROM Account" + where
+            )
+            total_size = int(total_result.get("records", [{}])[0].get("totalAccounts") or 0)
+            contact_soql = (
+                "SELECT Id, AccountId FROM Contact WHERE AccountId IN "
+                "(SELECT Id FROM Account" + where + ") ORDER BY Id"
+            )
             count_result = await sf.query(
                 "SELECT COUNT(Id) totalContacts FROM Contact WHERE AccountId IN "
                 "(SELECT Id FROM Account" + where + ")"
             )
             total_contact_count = int(count_result.get("records", [{}])[0].get("totalContacts") or 0)
             metrics_job_id = start_audience_metrics_job(
-                user.id, sf, contact_soql, total_contact_count,
-                int(request.query_params.get("lookback_days") or settings.engagement_lookback_days),
+                user.id, sf, contact_soql, total_contact_count, lookback_days
             )
             metrics = get_audience_metrics_job(metrics_job_id, user.id)
         except Exception as exc:
-            raise HTTPException(502, "The full-audience engagement calculation could not be started: " + str(exc))
+            raise HTTPException(502, "The full-audience account/engagement calculation could not be started: " + str(exc))
 
-    salesforce_rows = result.get("records", [])
-    account_ids = [row.get("Id") for row in salesforce_rows if row.get("Id")]
-    contact_counts = {}
-    if account_ids:
-        try:
-            aggregate = await sf.query_all(
-                "SELECT AccountId, COUNT(Id) ContactCount FROM Contact WHERE AccountId IN "
-                + soql_in(account_ids) + " GROUP BY AccountId",
-                5000,
-            )
-            contact_counts = {
-                row.get("AccountId"): int(row.get("ContactCount") or 0)
-                for row in aggregate if row.get("AccountId")
-            }
-        except Exception:
-            contact_counts = {}
-
-    by_account = (metrics or {}).get("summary") or {}
-    by_account = by_account.get("by_account", {})
+    fetched_rows = result.get("records", [])
+    has_more = len(fetched_rows) > limit
+    salesforce_rows = fetched_rows[:limit]
+    by_account = ((metrics or {}).get("summary") or {}).get("by_account", {})
     records = []
     for row in salesforce_rows:
         account_id = row.get("Id")
@@ -340,17 +347,31 @@ async def accounts_overview(
             "state": row.get(mapping["state"]) if mapping["state"] else None,
             "time_zone": row.get(mapping["time_zone"]) if mapping["time_zone"] else None,
             "hq_region": row.get(mapping["hq_region"]) if mapping["hq_region"] else None,
-            "contact_count": account_metric.get("total_contacts", contact_counts.get(account_id, 0)),
+            "contact_count": account_metric.get("total_contacts"),
             "engaged_contact_count": account_metric.get("engaged_contacts"),
             "not_engaged_contact_count": account_metric.get("not_engaged_contacts"),
         })
+
+    next_cursor = None
+    if has_more and salesforce_rows:
+        last = salesforce_rows[-1]
+        payload = {
+            "after_name": str(last.get("Name") or ""),
+            "after_id": str(last.get("Id") or ""),
+            "total_size": total_size,
+            "metrics_job_id": metrics_job_id,
+        }
+        import base64
+        encoded = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
+        next_cursor = "cmcursor:" + encoded
+
     return {
-        "total_size": result.get("totalSize", len(records)),
+        "total_size": total_size,
         "records": records,
-        "next_records_url": result.get("nextRecordsUrl"),
-        "sort_by": sort_key if not next_records_url else None,
-        "sort_order": direction if not next_records_url else None,
-        "metrics_job_id": metrics_job_id or None,
+        "next_records_url": next_cursor,
+        "sort_by": sort_key,
+        "sort_order": direction,
+        "metrics_job_id": metrics_job_id,
         "metrics_status": (metrics or {}).get("status", "running"),
         "metrics_processed": (metrics or {}).get("processed_contacts", 0),
         "metrics_total": (metrics or {}).get("total_contacts", 0),
