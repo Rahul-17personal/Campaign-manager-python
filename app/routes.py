@@ -21,6 +21,9 @@ from app.email_utils import sanitize_email_html, personalize_email_text
 from app.salesforce_activities import log_outlook_email_task
 from app.ai import parse_campaign_prompt
 from app.reply_sync import ingest_reply_activity, stable_event_hash
+from app.send_limits import reserve_daily_send_quota, local_send_date
+from app.cadence_schedule import next_cadence_run_at
+from app.models import CampaignCadence, CampaignRun, CampaignAudit
 
 router = APIRouter()
 
@@ -391,9 +394,17 @@ async def send_campaign(campaign_id: str, body: EmailSend, request: Request, db:
             continue
         saved.email_status = "SENDING"
         saved.last_error = None
+        reserved, remaining_after_reservation, reservation_date = reserve_daily_send_quota(db, user.id)
+        if not reserved:
+            saved.email_status = "NOT_SENT"
+            saved.last_error = "The daily Outlook send limit was reached before this message could be submitted."
+            db.commit()
+            failed += 1
+            results.append({"contact_id": saved.salesforce_contact_id, "email": contact["email"], "status": "NOT_SENT", "message": saved.last_error})
+            continue
         send_log = EmailSendLog(
             user_id=user.id, campaign_id=campaign.id, salesforce_contact_id=saved.salesforce_contact_id,
-            local_date=local_date, timezone=settings.app_timezone, status="SENDING",
+            local_date=reservation_date, timezone=settings.app_timezone, status="SENDING",
         )
         db.add(send_log)
         db.commit()
