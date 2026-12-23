@@ -15,6 +15,7 @@ from app.models import User, Campaign, CampaignContact, ActivityEvent, EmailSend
 from app.security import current_user, encrypt_token, decrypt_token
 from app.salesforce import make_pkce, authorization_url, exchange_code, login_user, SalesforceClient, valid_field, soql_literal
 from app.eligibility import validate_contacts
+from app.engagement import calculate_engagement
 from app.integrations import send_power_automate, verify_power_automate, ReplyClient
 from app.email_utils import sanitize_email_html, personalize_email_text
 from app.salesforce_activities import log_outlook_email_task
