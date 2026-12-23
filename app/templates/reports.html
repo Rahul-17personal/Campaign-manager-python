@@ -1,4 +1,54 @@
 {% extends "base.html" %}
-{% block content %}<section class="page-head"><div><div class="eyebrow">PERFORMANCE</div><h1>Campaign reports</h1><p>Activity and execution summary for the signed-in Salesforce user.</p></div><a class="button button-light" href="/">← Back to workspace</a></section>
-{% if user %}<div class="metric-grid"><div class="metric-card"><span>Campaigns</span><strong id="r-campaigns">—</strong><small>Saved campaigns</small></div><div class="metric-card"><span>Contacts</span><strong id="r-contacts">—</strong><small>In saved campaigns</small></div><div class="metric-card"><span>Outlook accepted</span><strong id="r-accepted">—</strong><small>Power Automate accepted</small></div><div class="metric-card"><span>Send failures</span><strong id="r-failed">—</strong><small>Needs attention</small></div></div><div class="panel"><div class="panel-heading"><div><div class="eyebrow">CAMPAIGN BREAKDOWN</div><h2>Saved campaign activity</h2></div><button class="button button-light" id="refresh-reports">Refresh</button></div><div id="report-campaigns" class="campaign-list"></div></div>
-{% else %}<div class="empty-block">Connect Salesforce to see campaign reports. <a href="/auth/salesforce/login">Continue with Salesforce</a></div>{% endif %}{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div><div class="eyebrow">PERFORMANCE & ENGAGEMENT</div><h1>Campaign reports</h1><p>Campaign lifecycle, Outlook delivery, Reply.io engagement, Orum calling and scheduled cadence performance.</p></div>
+  <div class="toolbar-actions"><a class="button button-light" href="/">← Workspace</a><a class="button button-light" id="report-export" href="/api/reports/export.csv?period=30d">Export CSV</a></div>
+</section>
+{% if user %}
+<div class="report-toolbar">
+  <label>Reporting period<select id="report-period"><option value="7d">Last 7 days</option><option value="30d" selected>Last 30 days</option><option value="90d">Last 90 days</option><option value="all">All time</option></select></label>
+  <button class="button button-primary" id="refresh-reports">Refresh analytics</button>
+  <span id="report-updated" class="muted"></span>
+</div>
+<div class="metric-grid">
+  <div class="metric-card"><span>Campaigns in range</span><strong id="r-campaigns">—</strong><small id="r-active-campaigns">Active: —</small></div>
+  <div class="metric-card"><span>Associated accounts</span><strong id="r-accounts">—</strong><small id="r-contacts">Contacts: —</small></div>
+  <div class="metric-card"><span>Outlook accepted</span><strong id="r-accepted">—</strong><small id="r-failed">Failed: —</small></div>
+  <div class="metric-card"><span>Uncertain delivery</span><strong id="r-unknown">—</strong><small>Needs Outlook reconciliation</small></div>
+  <div class="metric-card"><span>Reply.io opens</span><strong id="r-opened">—</strong><small id="r-clicked">Clicks: —</small></div>
+  <div class="metric-card"><span>Reply.io replies</span><strong id="r-replied">—</strong><small id="r-bounced">Bounces: —</small></div>
+  <div class="metric-card"><span>Orum calls</span><strong id="r-call-events">—</strong><small id="r-call-completed">Completed: —</small></div>
+  <div class="metric-card"><span>Cadence runs</span><strong id="r-cadence-runs">—</strong><small id="r-cadence-accepted">Accepted: —</small></div>
+</div>
+<section class="panel">
+  <div class="panel-heading"><div><div class="eyebrow">ACTIVITY TIMELINE</div><h2>Daily campaign engagement</h2><p>Provider events and resulting engagement signals by day.</p></div></div>
+  <div id="report-timeline" class="timeline-list"><div class="empty-block">No activity in this reporting period.</div></div>
+</section>
+<div class="report-grid">
+  <section class="panel">
+    <div class="panel-heading"><div><div class="eyebrow">INTEGRATIONS</div><h2>Events by provider</h2></div></div>
+    <div id="report-providers" class="breakdown-list"><div class="empty-block">No provider events.</div></div>
+  </section>
+  <section class="panel">
+    <div class="panel-heading"><div><div class="eyebrow">ENGAGEMENT</div><h2>Event types</h2></div></div>
+    <div id="report-event-types" class="breakdown-list"><div class="empty-block">No event types.</div></div>
+  </section>
+</div>
+<section class="panel">
+  <div class="panel-heading"><div><div class="eyebrow">CAMPAIGN PERFORMANCE</div><h2>Campaign breakdown</h2><p>Compare audience size, delivery outcomes, calls and cadence execution.</p></div></div>
+  <div class="table-wrap"><table><thead><tr><th>Campaign</th><th>Channel</th><th>Status</th><th>Contacts</th><th>Accounts</th><th>Emails accepted</th><th>Failed</th><th>Calls completed</th><th>Cadence</th></tr></thead><tbody id="report-campaigns"><tr><td colspan="9" class="empty">Loading campaigns…</td></tr></tbody></table></div>
+</section>
+<div class="report-grid">
+  <section class="panel">
+    <div class="panel-heading"><div><div class="eyebrow">RECENT EVENTS</div><h2>Provider activity</h2></div></div>
+    <div class="table-wrap"><table><thead><tr><th>Date</th><th>Provider</th><th>Event</th><th>Contact</th><th>Sync</th></tr></thead><tbody id="report-activities"><tr><td colspan="5" class="empty">No recent activity.</td></tr></tbody></table></div>
+  </section>
+  <section class="panel">
+    <div class="panel-heading"><div><div class="eyebrow">AUTOMATION</div><h2>Cadence run history</h2></div></div>
+    <div class="table-wrap"><table><thead><tr><th>Campaign</th><th>Run</th><th>Status</th><th>Accepted</th><th>Failed</th><th>Unknown</th><th>Date</th></tr></thead><tbody id="report-runs"><tr><td colspan="7" class="empty">No cadence runs.</td></tr></tbody></table></div>
+  </section>
+</div>
+{% else %}
+<div class="empty-block">Connect Salesforce to see campaign reports. <a href="/auth/salesforce/login">Continue with Salesforce</a></div>
+{% endif %}
+{% endblock %}
