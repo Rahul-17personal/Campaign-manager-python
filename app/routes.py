@@ -293,17 +293,30 @@ async def sync_campaign(campaign_id: str, request: Request, db: Session = Depend
 
 @router.get("/api/campaigns/{campaign_id}/orum.csv")
 async def orum_export(campaign_id: str, request: Request, db: Session = Depends(get_db)):
-    user=require_user(request,db); campaign=db.query(Campaign).filter_by(id=campaign_id,user_id=user.id).one_or_none()
-    if not campaign: raise HTTPException(404,"Campaign not found.")
-    if campaign.channel!="CALL": raise HTTPException(409,"Only calling campaigns can be exported.")
-    import csv, io
-    output=io.StringIO(); writer=csv.writer(output)
-    writer.writerow(["FirstName","LastName","Phone","Email","SalesforceContactId","SalesforceAccountId","SalesforceCampaignId","CampaignManagerCampaignId"])
-    for c in campaign.contacts:
-        writer.writerow([c.first_name or "",c.last_name or "",c.mobile_phone or "",c.email or "",c.salesforce_contact_id,c.salesforce_account_id or "",campaign.salesforce_campaign_id or "",campaign.id])
-    content=output.getvalue()
-    return StreamingResponse(iter([content]),media_type="text/csv",headers={"Content-Disposition":f'attachment; filename="{campaign.id}-orum.csv"'})
-
+    user = require_user(request, db)
+    campaign = db.query(Campaign).filter_by(id=campaign_id, user_id=user.id).one_or_none()
+    if not campaign:
+        raise HTTPException(404, "Campaign not found.")
+    if campaign.channel != "CALL":
+        raise HTTPException(409, "Only calling campaigns can be exported.")
+    if not campaign.contacts or len(campaign.contacts) > settings.max_campaign_contacts:
+        raise HTTPException(409, "An Orum batch must contain between 1 and 50 contacts.")
+    try:
+        eligible, excluded = await validate_contacts(SalesforceClient(user, db), [item.salesforce_contact_id for item in campaign.contacts], "CALL", campaign.lookback_days)
+    except Exception as exc:
+        raise HTTPException(422, "Latest calling eligibility could not be verified: " + str(exc))
+    if excluded:
+        return JSONResponse(status_code=409, content={"message": "Orum export blocked because one or more contacts are no longer eligible.", "excluded": excluded})
+    import csv
+    import io
+    current = {item["salesforce_contact_id"]: item for item in eligible}
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["FirstName", "LastName", "Phone", "Email", "SalesforceContactId", "SalesforceAccountId", "SalesforceCampaignId", "CampaignManagerCampaignId"])
+    for saved in campaign.contacts:
+        item = current[saved.salesforce_contact_id]
+        writer.writerow([item.get("first_name") or "", item.get("last_name") or "", item.get("mobile_phone") or "", item.get("email") or "", saved.salesforce_contact_id, item.get("salesforce_account_id") or "", campaign.salesforce_campaign_id or "", campaign.id])
+    return StreamingResponse(iter([output.getvalue()]), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=" + campaign.id + "-orum.csv"})
 @router.get("/api/reports/summary")
 async def report_summary(request: Request, db: Session = Depends(get_db)):
     user=require_user(request,db); campaigns=db.query(Campaign).filter_by(user_id=user.id).all()
