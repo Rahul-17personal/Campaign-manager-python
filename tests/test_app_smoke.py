@@ -17,7 +17,7 @@ def test_login_and_workspace_pages_render():
         assert reports.status_code == 200
         assert "Campaign reports" in reports.text
         assert campaign.status_code == 200
-        assert "Edit campaign" in campaign.text
+        assert "Connect Salesforce to access this campaign" in campaign.text
 
 def test_static_assets_are_served():
     with TestClient(app) as client:
