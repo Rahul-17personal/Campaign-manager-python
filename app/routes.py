@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from fastapi.responses import RedirectResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import get_db
@@ -46,6 +46,14 @@ class EmailSend(BaseModel):
     cc: list[str] = Field(default_factory=list, max_length=10)
     bcc: list[str] = Field(default_factory=list, max_length=10)
     attachments: list[EmailAttachment] = Field(default_factory=list, max_length=8)
+
+    @field_validator("cc", "bcc")
+    @classmethod
+    def validate_addresses(cls, values):
+        import re
+        if any(not re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", item.strip()) for item in values):
+            raise ValueError("CC and BCC entries must be valid email addresses.")
+        return [item.strip() for item in values]
 
 @router.get("/auth/salesforce/login")
 async def salesforce_login(request: Request):
@@ -309,7 +317,7 @@ async def send_campaign(campaign_id: str, body: EmailSend, request: Request, db:
     except Exception:
         local_now = datetime.now(timezone.utc)
     local_date = local_now.date().isoformat()
-    sent_today = db.query(EmailSendLog).filter(EmailSendLog.user_id == user.id, EmailSendLog.local_date == local_date, EmailSendLog.status.in_(["ACCEPTED", "UNKNOWN"])).count()
+    sent_today = db.query(EmailSendLog).filter(EmailSendLog.user_id == user.id, EmailSendLog.local_date == local_date, EmailSendLog.status.in_(["ACCEPTED", "UNKNOWN", "SENDING"])).count()
     remaining_daily = max(0, settings.email_daily_limit - sent_today)
     sendable = [item for item in retryable if item.salesforce_contact_id in contact_by_id]
     if remaining_daily <= 0:
@@ -321,8 +329,21 @@ async def send_campaign(campaign_id: str, body: EmailSend, request: Request, db:
     sf = SalesforceClient(user, db)
     for saved in sendable:
         contact = contact_by_id[saved.salesforce_contact_id]
+        from sqlalchemy import update
+        claimed = db.query(CampaignContact).filter(
+            CampaignContact.id == saved.id,
+            CampaignContact.email_status.notin_(["ACCEPTED", "UNKNOWN", "SENDING", "SKIPPED"]),
+        ).update({"email_status": "SENDING", "last_error": None}, synchronize_session="fetch")
+        db.commit()
+        if claimed != 1:
+            continue
         saved.email_status = "SENDING"
         saved.last_error = None
+        send_log = EmailSendLog(
+            user_id=user.id, campaign_id=campaign.id, salesforce_contact_id=saved.salesforce_contact_id,
+            local_date=local_date, timezone=settings.app_timezone, status="SENDING",
+        )
+        db.add(send_log)
         db.commit()
         personalized_subject = personalize_email_text(body.subject, contact, campaign.name, flow_identity["display_name"])
         personalized_html = sanitize_email_html(personalize_email_text(safe_html, contact, campaign.name, flow_identity["display_name"]))
@@ -335,7 +356,9 @@ async def send_campaign(campaign_id: str, body: EmailSend, request: Request, db:
             saved.email_status = "ACCEPTED"
             saved.last_error = None
             saved.email = contact["email"]
-            db.add(EmailSendLog(user_id=user.id, campaign_id=campaign.id, salesforce_contact_id=saved.salesforce_contact_id, local_date=local_date, timezone=settings.app_timezone, status="ACCEPTED", provider_message_id=str(response.get("messageId") or "")[:255] or None, sent_at=sent_at))
+            send_log.status = "ACCEPTED"
+            send_log.provider_message_id = str(response.get("messageId") or "")[:255] or None
+            send_log.sent_at = sent_at
             activity = db.query(ActivityEvent).filter_by(provider="OUTLOOK", external_id=campaign.id + ":" + saved.salesforce_contact_id).one_or_none()
             if activity is None:
                 activity = ActivityEvent(user_id=user.id, campaign_id=campaign.id, provider="OUTLOOK", external_id=campaign.id + ":" + saved.salesforce_contact_id, contact_email=contact["email"], salesforce_contact_id=saved.salesforce_contact_id, event_type="email_sent", event_at=sent_at, payload={"subject": personalized_subject, "sender": flow_identity["sender_email"]}, sync_status="PENDING")
@@ -359,7 +382,8 @@ async def send_campaign(campaign_id: str, body: EmailSend, request: Request, db:
             status = "UNKNOWN" if ambiguous else "FAILED"
             saved.email_status = status
             saved.last_error = str(exc)[:1000]
-            db.add(EmailSendLog(user_id=user.id, campaign_id=campaign.id, salesforce_contact_id=saved.salesforce_contact_id, local_date=local_date, timezone=settings.app_timezone, status=status, failure_reason=str(exc)[:1000]))
+            send_log.status = status
+            send_log.failure_reason = str(exc)[:1000]
             if ambiguous:
                 unknown += 1
             else:
