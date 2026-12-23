@@ -494,30 +494,56 @@ async def reply_status(request: Request, db: Session = Depends(get_db)):
 @router.post("/api/integrations/reply/sync")
 async def reply_sync(request: Request, since: str = Query(...), until: str = Query(...), db: Session = Depends(get_db)):
     user = require_user(request, db)
+    all_items = []
+    skip = 0
+    pages = 0
+    has_more = True
     try:
-        data = await ReplyClient().email_activity(since, until)
+        while has_more and pages < 50:
+            data = await ReplyClient().email_activity(since, until, top=100, skip=skip)
+            page_items = data.get("items", []) if isinstance(data, dict) else []
+            all_items.extend(item for item in page_items if isinstance(item, dict))
+            pages += 1
+            has_more = bool(data.get("hasMore", False)) if isinstance(data, dict) else False
+            skip += len(page_items)
+            if not page_items:
+                break
     except Exception as exc:
         raise HTTPException(502, "Reply.io activity retrieval failed: " + str(exc))
-    items = data.get("items", []) if isinstance(data, dict) else []
     counts = {"stored": 0, "synced": 0, "unmatched": 0, "ambiguous": 0, "failed": 0, "duplicates": 0}
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        external_id = str(item.get("id") or item.get("eventId") or stable_event_hash(item))
+    for item in all_items:
+        base_id = str(item.get("id") or item.get("eventId") or stable_event_hash(item))
+        event_types = []
+        if item.get("deliveryDate") or item.get("isDelivered"):
+            event_types.append("email_sent")
+        if item.get("isOpened"):
+            event_types.append("email_opened")
+        if item.get("isClicked"):
+            event_types.append("email_link_clicked")
         if item.get("isReplied"):
-            event_type = "email_replied"
-        elif item.get("isBounced"):
-            event_type = "email_bounced"
-        else:
-            event_type = "email_sent"
+            event_types.append("email_replied")
+        if item.get("isBounced"):
+            event_types.append("email_bounced")
+        if item.get("isOptedOut"):
+            event_types.append("contact_opted_out")
+        if item.get("isInterested"):
+            event_types.append("email_interested")
+        if not event_types:
+            event_types.append("email_sent")
         email = item.get("email")
         email = email.strip() if isinstance(email, str) and email.strip() else None
-        result = await ingest_reply_activity(db=db, user=user, external_id=external_id, event_type=event_type, event_at=item.get("deliveryDate") if isinstance(item.get("deliveryDate"), str) else None, contact_email=email, payload=item)
-        if result.get("duplicate"):
-            counts["duplicates"] += 1
-        else:
-            counts["stored"] += 1
-            status = result.get("status")
-            if status in counts:
-                counts[status] += 1
-    return {"received": len(items), **counts, "has_more": data.get("hasMore", False) if isinstance(data, dict) else False}
+        for event_type in dict.fromkeys(event_types):
+            event_id = base_id + ":" + event_type
+            result = await ingest_reply_activity(
+                db=db, user=user, external_id=event_id, event_type=event_type,
+                event_at=item.get("deliveryDate") if isinstance(item.get("deliveryDate"), str) else None,
+                contact_email=email, payload=item,
+            )
+            if result.get("duplicate"):
+                counts["duplicates"] += 1
+            else:
+                counts["stored"] += 1
+                status = result.get("status")
+                if status in counts:
+                    counts[status] += 1
+    return {"received": len(all_items), "pages": pages, **counts, "has_more": has_more}
