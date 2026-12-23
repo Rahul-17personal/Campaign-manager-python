@@ -1,18 +1,23 @@
+import base64
 import hashlib
 import json
 import secrets
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from fastapi.responses import RedirectResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import get_db
-from app.models import User, Campaign, CampaignContact, ActivityEvent
+from app.models import User, Campaign, CampaignContact, ActivityEvent, EmailSendLog
 from app.security import current_user, encrypt_token, decrypt_token
 from app.salesforce import make_pkce, authorization_url, exchange_code, login_user, SalesforceClient, valid_field, soql_literal
 from app.eligibility import validate_contacts
-from app.integrations import send_power_automate, ReplyClient
+from app.integrations import send_power_automate, verify_power_automate, ReplyClient
+from app.email_utils import sanitize_email_html, personalize_email_text
+from app.salesforce_activities import log_outlook_email_task
 from app.reply_sync import ingest_reply_activity, stable_event_hash
 
 router = APIRouter()
@@ -30,11 +35,17 @@ class CampaignCreate(BaseModel):
     filters: dict = Field(default_factory=dict)
     lookback_days: int = Field(default=90, ge=1, le=3650)
 
+class EmailAttachment(BaseModel):
+    name: str = Field(min_length=1, max_length=180)
+    contentType: str = Field(min_length=1, max_length=120)
+    contentBytes: str = Field(min_length=4, max_length=4200000)
+
 class EmailSend(BaseModel):
     subject: str = Field(min_length=1, max_length=255)
     html: str = Field(min_length=1, max_length=50000)
     cc: list[str] = Field(default_factory=list, max_length=10)
     bcc: list[str] = Field(default_factory=list, max_length=10)
+    attachments: list[EmailAttachment] = Field(default_factory=list, max_length=8)
 
 @router.get("/auth/salesforce/login")
 async def salesforce_login(request: Request):
@@ -242,7 +253,7 @@ async def create_campaign(body: CampaignCreate, request: Request, db: Session = 
     campaign=Campaign(user_id=user.id,owner_salesforce_user_id=user.salesforce_user_id,name=body.name.strip(),channel=channel,filters=body.filters,lookback_days=body.lookback_days,status="READY")
     db.add(campaign); db.flush()
     for item in eligible:
-        db.add(CampaignContact(campaign_id=campaign.id,salesforce_contact_id=item["salesforce_contact_id"],salesforce_account_id=item.get("salesforce_account_id"),first_name=item.get("first_name"),last_name=item.get("last_name"),email=item.get("email"),phone=item.get("phone"),mobile_phone=item.get("mobile_phone")))
+        db.add(CampaignContact(campaign_id=campaign.id,salesforce_contact_id=item["salesforce_contact_id"],salesforce_account_id=item.get("salesforce_account_id"),first_name=item.get("first_name"),last_name=item.get("last_name"),email=item.get("email"),phone=item.get("phone"),mobile_phone=item.get("mobile_phone"),account_name=item.get("account_name"),account_industry=item.get("account_industry")))
     db.commit()
     return {"id":campaign.id,"name":campaign.name,"channel":campaign.channel,"status":campaign.status,"contacts":len(eligible)}
 
@@ -253,26 +264,111 @@ async def list_campaigns(request: Request, db: Session = Depends(get_db)):
 
 @router.post("/api/campaigns/{campaign_id}/send")
 async def send_campaign(campaign_id: str, body: EmailSend, request: Request, db: Session = Depends(get_db)):
-    user=require_user(request,db); campaign=db.query(Campaign).filter_by(id=campaign_id,user_id=user.id).one_or_none()
-    if not campaign: raise HTTPException(404,"Campaign not found.")
-    if campaign.channel!="EMAIL": raise HTTPException(409,"Email sending is disabled for calling campaigns.")
-    try: eligible,excluded=await validate_contacts(SalesforceClient(user,db),[c.salesforce_contact_id for c in campaign.contacts],"EMAIL",campaign.lookback_days)
-    except Exception as exc: raise HTTPException(422,str(exc))
-    if excluded: return JSONResponse(status_code=409,content={"message":"Eligibility changed; sending was blocked.","excluded":excluded})
-    contacts={x["salesforce_contact_id"]:x for x in eligible}; accepted=failed=0
-    for c in campaign.contacts:
-        if c.email_status=="ACCEPTED": continue
-        c.email_status="SENDING"; db.commit()
-        item=contacts[c.salesforce_contact_id]
+    user = require_user(request, db)
+    campaign = db.query(Campaign).filter_by(id=campaign_id, user_id=user.id).one_or_none()
+    if not campaign:
+        raise HTTPException(404, "Campaign not found.")
+    if campaign.channel != "EMAIL":
+        raise HTTPException(409, "Email sending is disabled for calling campaigns.")
+    if not campaign.contacts or len(campaign.contacts) > settings.max_campaign_contacts:
+        raise HTTPException(409, "A personalized email batch must contain between 1 and 50 contacts.")
+    safe_html = sanitize_email_html(body.html)
+    if not safe_html:
+        raise HTTPException(422, "The email body is empty after removing unsupported HTML.")
+    decoded_attachments = []
+    total_attachment_bytes = 0
+    for attachment in body.attachments:
         try:
-            response=await send_power_automate({"action":"send","to":item["email"],"subject":body.subject,"html":body.html,"cc":body.cc,"bcc":body.bcc,"attachments":[]})
-            if response.get("accepted") is not True: raise RuntimeError("Flow did not confirm Outlook accepted the message.")
-            c.email_status="ACCEPTED"; c.last_error=None; accepted+=1
-        except Exception as exc:
-            c.email_status="FAILED"; c.last_error=str(exc)[:1000]; failed+=1
+            decoded = base64.b64decode(attachment.contentBytes, validate=True)
+        except Exception:
+            raise HTTPException(422, "Attachment " + attachment.name + " is not valid Base64.")
+        total_attachment_bytes += len(decoded)
+        decoded_attachments.append({"Name": attachment.name, "ContentBytes": attachment.contentBytes})
+    if total_attachment_bytes > 2800000:
+        raise HTTPException(413, "Keep combined email attachment size under 2.8 MB.")
+    try:
+        flow_identity = await verify_power_automate()
+    except Exception as exc:
+        raise HTTPException(409, "Outlook connection verification failed: " + str(exc))
+    retryable = [contact for contact in campaign.contacts if contact.email_status not in {"ACCEPTED", "UNKNOWN", "SENDING", "SKIPPED"}]
+    if not retryable:
+        return {"accepted_count": 0, "failed_count": 0, "unknown_count": sum(1 for item in campaign.contacts if item.email_status == "UNKNOWN"), "message": "There are no unsent or retryable contacts in this campaign."}
+    try:
+        eligible, excluded = await validate_contacts(SalesforceClient(user, db), [item.salesforce_contact_id for item in retryable], "EMAIL", campaign.lookback_days)
+    except Exception as exc:
+        raise HTTPException(422, "Latest email eligibility could not be verified: " + str(exc))
+    excluded_by_id = {item["id"]: item for item in excluded}
+    for saved in retryable:
+        if saved.salesforce_contact_id in excluded_by_id:
+            saved.email_status = "SKIPPED"
+            saved.last_error = " ".join(excluded_by_id[saved.salesforce_contact_id]["reasons"])[:1000]
+    db.commit()
+    contact_by_id = {item["salesforce_contact_id"]: item for item in eligible}
+    try:
+        local_now = datetime.now(ZoneInfo(settings.app_timezone))
+    except Exception:
+        local_now = datetime.now(timezone.utc)
+    local_date = local_now.date().isoformat()
+    sent_today = db.query(EmailSendLog).filter(EmailSendLog.user_id == user.id, EmailSendLog.local_date == local_date, EmailSendLog.status.in_(["ACCEPTED", "UNKNOWN"])).count()
+    remaining_daily = max(0, settings.email_daily_limit - sent_today)
+    sendable = [item for item in retryable if item.salesforce_contact_id in contact_by_id]
+    if remaining_daily <= 0:
+        raise HTTPException(429, "The daily personalized Outlook send limit of " + str(settings.email_daily_limit) + " has been reached for " + local_date + ".")
+    if len(sendable) > remaining_daily:
+        raise HTTPException(429, "Only " + str(remaining_daily) + " Outlook sends remain in the daily limit. Reduce the selected batch before sending.")
+    accepted = failed = skipped = unknown = synced_to_salesforce = salesforce_sync_failed = 0
+    results = []
+    sf = SalesforceClient(user, db)
+    for saved in sendable:
+        contact = contact_by_id[saved.salesforce_contact_id]
+        saved.email_status = "SENDING"
+        saved.last_error = None
         db.commit()
-    return {"accepted_count":accepted,"failed_count":failed}
-
+        personalized_subject = personalize_email_text(body.subject, contact, campaign.name, flow_identity["display_name"])
+        personalized_html = sanitize_email_html(personalize_email_text(safe_html, contact, campaign.name, flow_identity["display_name"]))
+        payload = {"action": "send", "to": contact["email"], "subject": personalized_subject, "html": personalized_html, "cc": body.cc, "bcc": body.bcc, "attachments": decoded_attachments}
+        try:
+            response = await send_power_automate(payload)
+            if response.get("accepted") is not True:
+                raise RuntimeError(response.get("error") or response.get("message") or "Power Automate did not confirm Outlook acceptance.")
+            sent_at = datetime.now(timezone.utc)
+            saved.email_status = "ACCEPTED"
+            saved.last_error = None
+            saved.email = contact["email"]
+            db.add(EmailSendLog(user_id=user.id, campaign_id=campaign.id, salesforce_contact_id=saved.salesforce_contact_id, local_date=local_date, timezone=settings.app_timezone, status="ACCEPTED", provider_message_id=str(response.get("messageId") or "")[:255] or None, sent_at=sent_at))
+            activity = db.query(ActivityEvent).filter_by(provider="OUTLOOK", external_id=campaign.id + ":" + saved.salesforce_contact_id).one_or_none()
+            if activity is None:
+                activity = ActivityEvent(user_id=user.id, campaign_id=campaign.id, provider="OUTLOOK", external_id=campaign.id + ":" + saved.salesforce_contact_id, contact_email=contact["email"], salesforce_contact_id=saved.salesforce_contact_id, event_type="email_sent", event_at=sent_at, payload={"subject": personalized_subject, "sender": flow_identity["sender_email"]}, sync_status="PENDING")
+                db.add(activity)
+            try:
+                task_id, task_state = await log_outlook_email_task(sf, campaign, contact, personalized_subject, flow_identity["sender_email"], sent_at.isoformat())
+                activity.salesforce_task_id = task_id
+                activity.sync_status = "SYNCED"
+                synced_to_salesforce += 1
+            except Exception as sync_error:
+                activity.sync_status = "FAILED"
+                activity.payload = {**activity.payload, "_sync_error": str(sync_error)[:1000]}
+                salesforce_sync_failed += 1
+            accepted += 1
+            db.commit()
+            results.append({"contact_id": saved.salesforce_contact_id, "email": contact["email"], "status": "ACCEPTED", "salesforce_sync": activity.sync_status})
+        except Exception as exc:
+            response_obj = getattr(exc, "response", None)
+            status_code = getattr(response_obj, "status_code", None)
+            ambiguous = isinstance(exc, (httpx.TimeoutException, httpx.TransportError)) or status_code is None or status_code >= 500
+            status = "UNKNOWN" if ambiguous else "FAILED"
+            saved.email_status = status
+            saved.last_error = str(exc)[:1000]
+            db.add(EmailSendLog(user_id=user.id, campaign_id=campaign.id, salesforce_contact_id=saved.salesforce_contact_id, local_date=local_date, timezone=settings.app_timezone, status=status, failure_reason=str(exc)[:1000]))
+            if ambiguous:
+                unknown += 1
+            else:
+                failed += 1
+            db.commit()
+            results.append({"contact_id": saved.salesforce_contact_id, "email": contact["email"], "status": status, "message": str(exc)[:1000]})
+    campaign.status = "COMPLETED" if all(item.email_status in {"ACCEPTED", "SKIPPED"} for item in campaign.contacts) else "READY"
+    db.commit()
+    return {"campaign_id": campaign.id, "sender_email": flow_identity["sender_email"], "attempted_count": len(sendable), "accepted_count": accepted, "failed_count": failed, "skipped_count": len(excluded), "unknown_count": unknown, "salesforce_tasks_created_or_reused": synced_to_salesforce, "salesforce_activity_sync_failed": salesforce_sync_failed, "remaining_daily_limit": max(0, remaining_daily - accepted - unknown), "results": results, "message": "Outlook accepted messages are logged as Salesforce Tasks. Check Sent Items for final delivery status."}
 @router.post("/api/campaigns/{campaign_id}/sync-salesforce")
 async def sync_campaign(campaign_id: str, request: Request, db: Session = Depends(get_db)):
     user=require_user(request,db); campaign=db.query(Campaign).filter_by(id=campaign_id,user_id=user.id).one_or_none()
