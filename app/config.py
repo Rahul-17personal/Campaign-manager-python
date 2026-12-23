@@ -17,7 +17,8 @@ class Settings(BaseSettings):
     salesforce_login_url: str = "https://login.salesforce.com"
     salesforce_redirect_uri: str = "http://127.0.0.1:8000/auth/salesforce/callback"
     salesforce_api_version: str = "v65.0"
-    salesforce_scopes: str = "api refresh_token openid profile email"
+    # Keep OAuth scopes aligned with the original Next.js application's proven request.
+    salesforce_scopes: str = "api refresh_token"
     sf_account_industry_field: str = "Industry"
     sf_account_industry_group_field: str = ""
     sf_account_team_field: str = ""
