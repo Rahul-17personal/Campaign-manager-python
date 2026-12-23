@@ -10,7 +10,6 @@
     </a>
     <span class="auth-workspace-pill">SALESFORCE WORKSPACE</span>
   </div>
-
   <div class="auth-intro">
     <p class="auth-eyebrow">YOUR OUTREACH WORKSPACE</p>
     <h1>Find the <span class="auth-highlight">right people.</span><br> Create more opportunities.</h1>
@@ -22,14 +21,12 @@
     </a>
     <div class="auth-assurance"><span class="auth-assurance-dot"></span><span>Secure sign-in with your own Salesforce account</span><span class="auth-assurance-divider">·</span><span>Access follows your Salesforce permissions</span></div>
   </div>
-
   <div class="auth-steps" aria-label="Campaign Manager workflow">
     <div><span>01</span><strong>Discover</strong><small>Build your audience</small></div>
     <div><span>02</span><strong>Understand</strong><small>See engagement</small></div>
     <div><span>03</span><strong>Engage</strong><small>Grow pipeline</small></div>
   </div>
 </section>
-
 <aside class="auth-right">
   <div class="auth-orb auth-orb-one"></div>
   <div class="auth-orb auth-orb-two"></div>
@@ -41,23 +38,11 @@
     </div>
     <section class="auth-flow-board" aria-label="Connected campaign workflow preview">
       <div class="auth-flow-board-heading"><span>ONE CONNECTED WORKFLOW</span><span class="auth-flow-live"><i></i> LIVE SALESFORCE DATA</span></div>
-      <div class="auth-flow-card">
-        <span class="auth-flow-icon icon-purple">▦</span>
-        <span class="auth-flow-copy"><strong>Account discovery</strong><small>Find target companies and the right contacts</small></span>
-        <span class="auth-flow-check">✓</span>
-      </div>
+      <div class="auth-flow-card"><span class="auth-flow-icon icon-purple">▦</span><span class="auth-flow-copy"><strong>Account discovery</strong><small>Find target companies and the right contacts</small></span><span class="auth-flow-check">✓</span></div>
       <div class="auth-flow-connector"></div>
-      <div class="auth-flow-card">
-        <span class="auth-flow-icon icon-blue">♙</span>
-        <span class="auth-flow-copy"><strong>Audience intelligence</strong><small>Understand engagement and eligibility</small></span>
-        <span class="auth-flow-check">✓</span>
-      </div>
+      <div class="auth-flow-card"><span class="auth-flow-icon icon-blue">♙</span><span class="auth-flow-copy"><strong>Audience intelligence</strong><small>Understand engagement and eligibility</small></span><span class="auth-flow-check">✓</span></div>
       <div class="auth-flow-connector"></div>
-      <div class="auth-flow-card">
-        <span class="auth-flow-icon icon-green">✉</span>
-        <span class="auth-flow-copy"><strong>Coordinated outreach</strong><small>Email and calling campaigns in one place</small></span>
-        <span class="auth-flow-arrow">→</span>
-      </div>
+      <div class="auth-flow-card"><span class="auth-flow-icon icon-green">✉</span><span class="auth-flow-copy"><strong>Coordinated outreach</strong><small>Email and calling campaigns in one place</small></span><span class="auth-flow-arrow">→</span></div>
       <div class="auth-flow-channels" aria-hidden="true"><span>✉</span><span>⌕</span><span>▥</span><span>⌁</span><span>✧</span></div>
     </section>
     <div class="auth-art-footer"><span>BUILT FOR MORE MEANINGFUL CUSTOMER CONVERSATIONS</span><span>CAMPAIGN MANAGER <b>·</b> 01</span></div>
@@ -65,6 +50,7 @@
 </aside>
 
 {% else %}
+
 <section class="page-head">
   <div><div class="eyebrow">OVERVIEW</div><h1>Campaign discovery</h1><p>Build account-first audiences, review contact engagement and create campaigns.</p></div>
   <div class="status-chip"><span class="online-dot"></span>{% if user %}Salesforce connected{% else %}Salesforce not connected{% endif %}</div>
@@ -128,10 +114,9 @@
 <section class="panel" id="campaigns">
   <div class="panel-heading"><div><div class="eyebrow">YOUR WORK</div><h2>Saved campaigns</h2><p>Campaigns saved by your Salesforce identity.</p></div><button class="button button-light" id="refresh-campaigns">Refresh</button></div>
   <div id="saved-campaigns" class="campaign-list">
-  {% if campaigns %}{% for campaign in campaigns %}<div class="campaign-row"><div class="campaign-icon">✦</div><div class="campaign-meta"><strong>{{ campaign.name }}</strong><small>{{ campaign.channel }} · {{ campaign.created_at.strftime("%d %b %Y") }}</small></div><span class="tag">{{ campaign.status }}</span><span class="muted">{{ campaign.contacts|length }} contacts</span></div>{% endfor %}{% else %}<div class="empty-block">No campaigns saved yet.</div>
+  {% if campaigns %}{% for campaign in campaigns %}<div class="campaign-row"><div class="campaign-icon">✦</div><div class="campaign-meta"><strong>{{ campaign.name }}</strong><small>{{ campaign.channel }} · {{ campaign.created_at.strftime("%d %b %Y") }}</small></div><span class="tag">{{ campaign.status }}</span><span class="muted">{{ campaign.contacts|length }} contacts</span></div>{% endfor %}{% else %}<div class="empty-block">No campaigns saved yet.</div>{% endif %}
   </div>
 </section>
-{% endif %}
 <section class="panel integrations" id="integrations"><div class="eyebrow">CONNECTED SERVICES</div><h2>Integration framework</h2><div class="integration-grid">
   <div class="integration-card"><span class="integration-symbol sf">S</span><div><strong>Salesforce</strong><small>OAuth + per-user REST API</small></div></div>
   <div class="integration-card"><span class="integration-symbol outlook">O</span><div><strong>Outlook</strong><small>Power Automate send workflow</small></div></div>
@@ -156,5 +141,6 @@
     </div>
   </div>
 </section>
+
 {% endif %}
 {% endblock %}
