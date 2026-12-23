@@ -83,11 +83,19 @@ An atomic conditional database update claims each due cadence and assigns a leas
 7. The UI is not a security boundary: API routes independently check session ownership, campaign ownership and contact membership.
 8. UNKNOWN delivery is never automatically retried. Manual reconciliation is required.
 
+## Account discovery and audience metrics
+
+The discovery workspace uses searchable multi-select filters for Country, Industry Group and Individual Industry. Industry Groups expand into their mapped Salesforce Industry values before the Account query is built. The selected Countries also scope the dependent State, Time Zone and Account HQ Region option lists.
+
+Account results are paged in 100-row keyset batches ordered by Account Name and ID. The engagement calculation is started once for the complete matching Account audience, not one page at a time. It scans matching Contacts in batches of 500, aggregates recent Task activity by Contact and includes EmailMessageRelation records. Per-Account totals, engaged and non-engaged counts are returned when the job completes; the UI unlocks the corresponding Min/Max fields only after the metrics are complete.
+
+**Deployment note:** the current audience-metrics job registry is process-local memory with a 30-minute TTL. It is appropriate for local development and a single web process. Before running multiple Uvicorn workers or multiple web replicas, move this job registry/progress state to a shared store such as Redis or a database-backed job table; otherwise a poll routed to another process will not find the job.
+
 ## Deployment topology
 
 Run three separate components:
 
-1. **Web service:** `uvicorn app.main:app` with one or more web workers. Configure a shared session strategy before scaling across hosts.
+1. **Web service:** `uvicorn app.main:app` as a single web process for the current in-memory audience metrics jobs. Before scaling to multiple web workers/replicas, move metrics job state to a shared store and configure a shared session strategy.
 2. **Cadence worker:** `python -m app.worker` as a managed long-running process. It can be restarted safely; lease recovery turns abandoned SENDING results into UNKNOWN and pauses the schedule.
 3. **Database:** SQLite for local single-machine development; managed PostgreSQL for production.
 
