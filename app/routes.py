@@ -249,17 +249,21 @@ async def contacts_search(request: Request, account_ids: str = "", account_id: s
             field_name = valid_field(field_name)
             if field_name in account_readable and field_name not in selected_account_fields:
                 selected_account_fields.append(field_name)
-        relation_fields = ["Account." + name for name in selected_account_fields]
-        selected.extend(relation_fields)
+        selected.extend("Account." + name for name in selected_account_fields)
         clauses = []
         ids = [item.strip() for item in (account_ids or account_id).split(",") if item.strip()]
         if ids:
-            if any(not __import__("re").fullmatch(r"[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?", item) for item in ids):
+            import re
+            if any(not re.fullmatch(r"[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?", item) for item in ids):
                 raise HTTPException(422, "One or more Account IDs are invalid.")
-            clauses.append("AccountId IN (" + ",".join(soql_literal(item) for item in ids) + ")")
+            clauses.append("AccountId IN " + soql_in(ids))
         if search.strip():
             needle = search.strip().replace("\\", "\\\\").replace("'", "\\'")
-            clauses.append("(Name LIKE '%" + needle + "%' OR " + valid_field(contact_map["email"]) + " LIKE '%" + needle + "%')")
+            search_clause = "Name LIKE '%" + needle + "%'"
+            email_field = valid_field(contact_map["email"])
+            if email_field in readable:
+                search_clause = "(" + search_clause + " OR " + email_field + " LIKE '%" + needle + "%')"
+            clauses.append(search_clause)
         soql = "SELECT " + ", ".join(dict.fromkeys(selected)) + " FROM Contact"
         if clauses:
             soql += " WHERE " + " AND ".join(clauses)
@@ -268,44 +272,21 @@ async def contacts_search(request: Request, account_ids: str = "", account_id: s
             result = await sf.query(soql)
         except Exception as exc:
             raise HTTPException(502, "Salesforce contact query failed: " + str(exc))
+
     rows = result.get("records", [])
     contact_ids = [row.get("Id") for row in rows if row.get("Id")]
-    engaged_ids = set()
-    email_engaged_ids = set()
-    call_engaged_ids = set()
-    task_engaged_ids = set()
-    if contact_ids:
-        from datetime import timedelta
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=settings.engagement_lookback_days)).date().isoformat()
-        literals = "(" + ",".join(soql_literal(item) for item in contact_ids) + ")"
-        try:
-            tasks = await sf.query_all("SELECT Id, WhoId, Subject, Type, ActivityDate FROM Task WHERE WhoId IN " + literals + " AND ActivityDate >= " + cutoff, 5000)
-            for task in tasks:
-                who = str(task.get("WhoId") or "")
-                if not who:
-                    continue
-                task_engaged_ids.add(who)
-                subject = str(task.get("Subject") or "").lower()
-                kind = str(task.get("Type") or "").lower()
-                if "call" in subject or kind == "call":
-                    call_engaged_ids.add(who)
-                if "email" in subject or kind == "email":
-                    email_engaged_ids.add(who)
-        except Exception as exc:
-            raise HTTPException(502, "Recent Salesforce Task activity could not be checked; discovery is blocked to avoid unsafe selection. " + str(exc))
-        try:
-            emails = await sf.query_all("SELECT Id, RelationId, MessageDate FROM EmailMessage WHERE RelationId IN " + literals + " AND MessageDate >= " + cutoff, 5000)
-            email_engaged_ids.update(str(item.get("RelationId")) for item in emails if item.get("RelationId"))
-        except Exception:
-            # Some Salesforce orgs restrict EmailMessage.RelationId queries.
-            pass
-        engaged_ids = task_engaged_ids | email_engaged_ids | call_engaged_ids
+    try:
+        engagement = await calculate_engagement(sf, contact_ids, settings.engagement_lookback_days)
+    except Exception as exc:
+        raise HTTPException(502, "Recent Salesforce engagement could not be verified; contact discovery is blocked to avoid unsafe selection. " + str(exc))
+
     output = []
     for row in rows:
         account = row.get("Account") if isinstance(row.get("Account"), dict) else {}
-        cid = str(row.get("Id"))
+        contact_id = str(row.get("Id"))
+        activity = engagement.get(contact_id, {})
         output.append({
-            "id": cid, "account_id": row.get("AccountId"),
+            "id": contact_id, "account_id": row.get("AccountId"),
             "name": row.get("Name"), "first_name": row.get("FirstName"), "last_name": row.get("LastName"),
             "email": row.get(settings.sf_contact_email_field), "phone": row.get(settings.sf_contact_phone_field),
             "mobile_phone": row.get(settings.sf_contact_mobile_phone_field),
@@ -314,10 +295,13 @@ async def contacts_search(request: Request, account_ids: str = "", account_id: s
             "account_name": account.get("Name"), "account_industry": account.get(settings.sf_account_industry_field),
             "country": account.get(settings.sf_account_country_field), "state": account.get(settings.sf_account_state_field),
             "time_zone": account.get(settings.sf_account_time_zone_field), "hq_region": account.get(settings.sf_account_hq_region_field),
-            "email_engaged": cid in email_engaged_ids, "call_engaged": cid in call_engaged_ids,
-            "task_engaged": cid in task_engaged_ids, "engaged": cid in engaged_ids,
+            "email_engaged": bool(activity.get("email_engaged")), "last_email_activity_at": activity.get("last_email_at"),
+            "call_engaged": bool(activity.get("call_engaged")), "last_call_activity_at": activity.get("last_call_at"),
+            "task_engaged": bool(activity.get("task_engaged")), "last_task_activity_at": activity.get("last_task_at"),
+            "engaged": bool(activity.get("email_engaged") or activity.get("call_engaged") or activity.get("task_engaged")),
         })
     return {"total_size": result.get("totalSize", len(output)), "records": output, "next_records_url": result.get("nextRecordsUrl"), "lookback_days": settings.engagement_lookback_days}
+
 @router.post("/api/campaigns")
 async def create_campaign(body: CampaignCreate, request: Request, db: Session = Depends(get_db)):
     user=require_user(request,db); channel=body.channel.upper()
