@@ -192,19 +192,42 @@ async def parse_campaign_filters(body: PromptParseRequest, request: Request, db:
     except Exception as exc:
         raise HTTPException(502, "Campaign prompt parsing failed: " + str(exc))
 @router.get("/api/accounts/overview")
-async def accounts_overview(request: Request, industry: str = "", team: str = "", campaign_type: str = "", country: str = "", state: str = "", time_zone: str = "", hq_region: str = "", limit: int = Query(100, ge=1, le=200), next_records_url: str = "", db: Session = Depends(get_db)):
+async def accounts_overview(
+    request: Request,
+    industry: str = "",
+    industry_group: str = "",
+    team: str = "",
+    campaign_type: str = "",
+    country: str = "",
+    state: str = "",
+    time_zone: str = "",
+    hq_region: str = "",
+    sort_by: str = "name",
+    sort_order: str = "ASC",
+    limit: int = Query(100, ge=1, le=200),
+    next_records_url: str = "",
+    db: Session = Depends(get_db),
+):
     user = require_user(request, db)
     sf = SalesforceClient(user, db)
     described = await sf.describe("Account")
     readable = {item["name"] for item in described.get("fields", [])}
     mapping = {
-        "industry": settings.sf_account_industry_field, "team": settings.sf_account_team_field,
-        "campaign_type": settings.sf_account_campaign_type_field, "country": settings.sf_account_country_field,
-        "state": settings.sf_account_state_field, "time_zone": settings.sf_account_time_zone_field,
+        "industry": settings.sf_account_industry_field,
+        "industry_group": settings.sf_account_industry_group_field,
+        "team": settings.sf_account_team_field,
+        "campaign_type": settings.sf_account_campaign_type_field,
+        "country": settings.sf_account_country_field,
+        "state": settings.sf_account_state_field,
+        "time_zone": settings.sf_account_time_zone_field,
         "hq_region": settings.sf_account_hq_region_field,
     }
-    filters = [(industry, mapping["industry"]), (team, mapping["team"]), (campaign_type, mapping["campaign_type"]),
-        (country, mapping["country"]), (state, mapping["state"]), (time_zone, mapping["time_zone"]), (hq_region, mapping["hq_region"])]
+    filters = [
+        (industry, mapping["industry"]), (industry_group, mapping["industry_group"]),
+        (team, mapping["team"]), (campaign_type, mapping["campaign_type"]),
+        (country, mapping["country"]), (state, mapping["state"]),
+        (time_zone, mapping["time_zone"]), (hq_region, mapping["hq_region"]),
+    ]
     if next_records_url:
         expected_prefix = f"/services/data/{settings.salesforce_api_version}/query/"
         if not next_records_url.startswith(expected_prefix) or "://" in next_records_url or next_records_url.startswith("//"):
@@ -228,6 +251,18 @@ async def accounts_overview(request: Request, industry: str = "", team: str = ""
                 clauses.append(field_name + " = " + soql_literal(values[0]))
             elif values:
                 clauses.append(field_name + " IN (" + ",".join(soql_literal(item) for item in values) + ")")
+
+        sort_key = sort_by.strip().lower()
+        sort_field = "Name" if sort_key == "name" else mapping.get(sort_key)
+        if not sort_field:
+            raise HTTPException(422, "Unsupported account sort field.")
+        sort_field = valid_field(sort_field)
+        if sort_field not in readable:
+            raise HTTPException(422, f"Salesforce sort field {sort_field} is not readable by this user.")
+        direction = sort_order.strip().upper()
+        if direction not in {"ASC", "DESC"}:
+            raise HTTPException(422, "Sort order must be ASC or DESC.")
+
         select_fields = ["Id"] + (["Name"] if "Name" in readable else [])
         for field_name in mapping.values():
             if field_name and field_name in readable and field_name not in select_fields:
@@ -235,22 +270,53 @@ async def accounts_overview(request: Request, industry: str = "", team: str = ""
         soql = "SELECT " + ", ".join(select_fields) + " FROM Account"
         if clauses:
             soql += " WHERE " + " AND ".join(clauses)
-        soql += " ORDER BY Name LIMIT " + str(limit)
+        soql += " ORDER BY " + sort_field + " " + direction + " LIMIT " + str(limit)
         try:
             result = await sf.query(soql)
         except Exception as exc:
             raise HTTPException(502, "Salesforce account query failed: " + str(exc))
+
+    salesforce_rows = result.get("records", [])
+    account_ids = [row.get("Id") for row in salesforce_rows if row.get("Id")]
+    contact_counts = {}
+    if account_ids:
+        try:
+            aggregate = await sf.query_all(
+                "SELECT AccountId, COUNT(Id) ContactCount FROM Contact WHERE AccountId IN "
+                + soql_in(account_ids) + " GROUP BY AccountId",
+                5000,
+            )
+            contact_counts = {
+                row.get("AccountId"): int(row.get("ContactCount") or 0)
+                for row in aggregate if row.get("AccountId")
+            }
+        except Exception:
+            # Contact counts are contextual preview data; they do not gate account discovery.
+            contact_counts = {}
+
     records = []
-    for row in result.get("records", []):
-        records.append({"id": row.get("Id"), "name": row.get("Name"),
+    for row in salesforce_rows:
+        account_id = row.get("Id")
+        records.append({
+            "id": account_id,
+            "name": row.get("Name"),
             "industry": row.get(mapping["industry"]) if mapping["industry"] else None,
+            "industry_group": row.get(mapping["industry_group"]) if mapping["industry_group"] else None,
             "team": row.get(mapping["team"]) if mapping["team"] else None,
             "campaign_type": row.get(mapping["campaign_type"]) if mapping["campaign_type"] else None,
             "country": row.get(mapping["country"]) if mapping["country"] else None,
             "state": row.get(mapping["state"]) if mapping["state"] else None,
             "time_zone": row.get(mapping["time_zone"]) if mapping["time_zone"] else None,
-            "hq_region": row.get(mapping["hq_region"]) if mapping["hq_region"] else None})
-    return {"total_size": result.get("totalSize", 0), "records": records, "next_records_url": result.get("nextRecordsUrl")}
+            "hq_region": row.get(mapping["hq_region"]) if mapping["hq_region"] else None,
+            "contact_count": contact_counts.get(account_id, 0),
+        })
+    return {
+        "total_size": result.get("totalSize", 0),
+        "records": records,
+        "next_records_url": result.get("nextRecordsUrl"),
+        "sort_by": sort_key,
+        "sort_order": direction if not next_records_url else None,
+    }
 
 @router.get("/api/accounts/filter-options")
 async def account_filter_options(request: Request, country: str = "", db: Session = Depends(get_db)):
@@ -258,32 +324,47 @@ async def account_filter_options(request: Request, country: str = "", db: Sessio
     sf = SalesforceClient(user, db)
     described = await sf.describe("Account")
     fields = {item["name"]: item for item in described.get("fields", [])}
-    result = {"industries": [], "teams": [], "campaign_types": [], "countries": [], "states": [], "time_zones": [], "hq_regions": []}
-    industry_field = settings.sf_account_industry_field
-    if industry_field in fields:
-        result["industries"] = [p["value"] for p in fields[industry_field].get("picklistValues", []) if p.get("active")]
+    result = {
+        "industries": [], "industry_groups": [], "teams": [], "campaign_types": [],
+        "countries": [], "states": [], "time_zones": [], "hq_regions": [],
+    }
+    for option_key, field_name in [
+        ("industries", settings.sf_account_industry_field),
+        ("industry_groups", settings.sf_account_industry_group_field),
+    ]:
+        if field_name and field_name in fields:
+            result[option_key] = [
+                option["value"] for option in fields[field_name].get("picklistValues", [])
+                if option.get("active")
+            ]
     mapping = {
-        "teams": settings.sf_account_team_field, "campaign_types": settings.sf_account_campaign_type_field,
-        "countries": settings.sf_account_country_field, "states": settings.sf_account_state_field,
-        "time_zones": settings.sf_account_time_zone_field, "hq_regions": settings.sf_account_hq_region_field,
+        "teams": settings.sf_account_team_field,
+        "campaign_types": settings.sf_account_campaign_type_field,
+        "countries": settings.sf_account_country_field,
+        "states": settings.sf_account_state_field,
+        "time_zones": settings.sf_account_time_zone_field,
+        "hq_regions": settings.sf_account_hq_region_field,
     }
     for option_key, field_name in mapping.items():
         if not field_name or field_name not in fields:
             continue
         where = ""
         if option_key == "states" and country.strip() and mapping["countries"] in fields:
-            country_values = [part.strip() for part in country.split(",") if part.strip()]
-            if country_values:
+            values = [item.strip() for item in country.split(",") if item.strip()]
+            if values:
                 country_field = valid_field(mapping["countries"])
-                where = " WHERE " + country_field + (" = " if len(country_values) == 1 else " IN ")
-                where += soql_literal(country_values[0]) if len(country_values) == 1 else "(" + ",".join(soql_literal(item) for item in country_values) + ")"
+                where = " WHERE " + country_field + (" = " if len(values) == 1 else " IN ")
+                where += soql_literal(values[0]) if len(values) == 1 else "(" + ",".join(soql_literal(item) for item in values) + ")"
         try:
-            field_name = valid_field(field_name)
-            rows = await sf.query_all("SELECT " + field_name + " FROM Account" + where + " AND " + field_name + " != null GROUP BY " + field_name + " ORDER BY " + field_name + " LIMIT 250" if where else "SELECT " + field_name + " FROM Account WHERE " + field_name + " != null GROUP BY " + field_name + " ORDER BY " + field_name + " LIMIT 250", 250)
-            result[option_key] = [str(row[field_name]) for row in rows if row.get(field_name) not in (None, "")]
+            api_name = valid_field(field_name)
+            clause = where + (" AND " if where else " WHERE ") + api_name + " != null"
+            soql = "SELECT " + api_name + " FROM Account" + clause + " GROUP BY " + api_name + " ORDER BY " + api_name + " LIMIT 250"
+            rows = await sf.query_all(soql, 250)
+            result[option_key] = [str(row[api_name]) for row in rows if row.get(api_name) not in (None, "")]
         except Exception:
             result[option_key] = []
     return result
+
 @router.get("/api/contacts/search")
 async def contacts_search(request: Request, account_ids: str = "", account_id: str = "", search: str = "", lookback_days: int = Query(90, ge=1, le=3650), limit: int = Query(100, ge=1, le=200), next_records_url: str = "", db: Session = Depends(get_db)):
     user = require_user(request, db)
