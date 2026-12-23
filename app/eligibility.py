@@ -43,6 +43,29 @@ async def validate_contacts(sf: SalesforceClient, contact_ids: list[str], channe
         rows = await sf.query_all(f"SELECT Id, {', '.join(selected)} FROM Contact WHERE Id IN {soql_in(contact_ids[offset:offset+50])}", 100)
         found.update({row["Id"]: row for row in rows})
 
+    account_context = {}
+    account_ids = sorted({str(row.get(names["account"])) for row in found.values() if row.get(names["account"])})
+    if account_ids:
+        try:
+            account_describe = await sf.describe("Account")
+            account_readable = {field["name"] for field in account_describe.get("fields", [])}
+            account_select = ["Id"] + [name for name in ["Name", "Industry"] if name in account_readable]
+            for offset in range(0, len(account_ids), 100):
+                rows = await sf.query_all(
+                    "SELECT " + ", ".join(account_select) + " FROM Account WHERE Id IN " + soql_in(account_ids[offset:offset+100]),
+                    100,
+                )
+                account_context.update({
+                    row["Id"]: {
+                        "account_name": row.get("Name"),
+                        "account_industry": row.get("Industry"),
+                    }
+                    for row in rows
+                })
+        except Exception:
+            # Account labels improve personalization but do not alter eligibility.
+            account_context = {}
+
     engaged_ids = set()
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
     literal_ids = soql_in(contact_ids)
@@ -81,6 +104,8 @@ async def validate_contacts(sf: SalesforceClient, contact_ids: list[str], channe
             "first_name":row.get(names["first"]),"last_name":row.get(names["last"]),
             "name":row.get(names["name"]),"email":email or None,"phone":row.get(names["phone"]),
             "mobile_phone":mobile or None,
+            "account_name": (account_context.get(str(row.get(names["account"]))) or {}).get("account_name"),
+            "account_industry": (account_context.get(str(row.get(names["account"]))) or {}).get("account_industry"),
         }
         if reasons:
             excluded.append({"id":contact_id,"name":row.get(names["name"]) or "Unnamed contact","reasons":reasons})
