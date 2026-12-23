@@ -1,52 +1,43 @@
 # Migration status
 
-The original repository `Rahul-17personal/campaign-manager` is a read-only source of truth. All implementation is in `Rahul-17personal/Campaign-manager-python`, on `migration/phase-1-python-application`.
+All work in this pass is in `Rahul-17personal/Campaign-manager-python`, branch `migration/phase-1-python-application`. The original `Rahul-17personal/campaign-manager` Next.js repository remains read-only and unchanged.
 
-## Capability inventory
+## Requested completion checklist
 
-| Source capability | Python branch status |
-|---|---|
-| Python-rendered UI (Next.js removed) | Initial workspace and reports pages; not yet full visual parity |
-| Salesforce OAuth authorization code + PKCE | Implemented; credentials and connected-app callback still require tenant setup |
-| Per-user Salesforce REST client and encrypted tokens | Implemented; requires Salesforce tenant verification |
-| Account-first discovery | Implemented initial account search, multi-value filters, paging and filter option endpoint |
-| Optional Team/Campaign Type mapping | Implemented when matching fields are configured in .env |
-| Contact discovery and cursor pagination | Implemented initial; page cursor is scoped to authenticated Salesforce host |
-| Contact engagement | Shared service uses TaskSubtype and EmailMessageRelation, matching the source algorithm |
-| Channel-specific eligibility | Implemented fail-closed: email address/opt-out and MobilePhone/DoNotCall |
-| 50-contact batch limit | Implemented in API and UI |
-| Top 10 non-engaged preselection | Implemented in Python UI |
-| Campaign create/list | Implemented initial |
-| Claude natural-language filter parser | Implemented API and UI; parser returns filter data only, never SOQL |
-| Outlook via Power Automate | Implemented initial verify/send, CC/BCC, attachment payload, merge fields and HTML sanitization |
-| Outlook send audit and daily cap | Implemented initial; concurrent cross-worker reservation and crash recovery need hardening |
-| Outlook -> Salesforce activity | Implemented Task creation/reuse and retry endpoint for failed activity sync |
-| Salesforce Campaign/CampaignMember sync | Implemented initial; verify required fields and duplicate semantics in the target org |
-| Orum CSV export | Implemented with fresh calling eligibility revalidation and correlation IDs |
-| Orum webhook | Implemented signature verification, correlation checks, idempotent event processing and Salesforce Task create/reuse |
-| Reply.io API v3 connection check | Implemented; requires a Reply API key with the necessary scopes |
-| Reply.io reporting backfill | Implemented initial pagination and per-event normalization |
-| Reply.io webhooks | Implemented nested event parsing behind a high-entropy secret URL path |
-| Reply.io -> Salesforce activity | Implemented Contact email matching and Task creation when exactly one Contact matches; unmatched/ambiguous events are preserved without unsafe writes |
-| Cadence scheduling | Not yet ported; durable schedule model and worker are still required |
-| Saved campaign edit/resume parity | Not yet complete |
-| Report parity / activity analytics | Initial campaign and send summary only |
-| Full UI parity | Not yet complete |
-| Alembic migrations / production deployment | Not yet complete; SQLAlchemy create_all is used for the local first run |
+| Requested step | Python implementation | Verification state |
+|---|---|---|
+| 1. Scheduled cadence, pause/resume and execution recovery | Daily/weekly timezone-aware scheduling; max-run limits; separate worker; database run records and leases; atomic claims; stale-run recovery; pause/resume/cancel; UNKNOWN delivery handling; Outlook reconciliation | Regression tests added; CI verification in progress |
+| 2. Saved campaign editing and lifecycle | Detail/read API; edit name/filter/lookback/contact set; add/remove eligible contacts; archive/restore; Salesforce sync; activity/run history | Implemented; tenant ownership/permission UAT still needed |
+| 3. Reporting and activity analytics | Date ranges; campaign/account/contact counts; Outlook accepted/failed/unknown; Reply opens/clicks/replies/bounces/opt-outs; Orum calls; cadence run counts; provider/event breakdown; timeline; CSV export | Implemented from local persisted events; accuracy depends on provider activity sync being configured |
+| 4. Frontend parity | Account-first filters; prompt parsing; contacts/engagement; selection; campaign details; contact add/remove; email send; Orum export; cadence UI; reconciliation; reports; integrations | Core campaign workflows are present; pixel-perfect parity, accessibility and real-user acceptance testing remain |
+| 5. Alembic and background processing | Alembic environment/revisions; versioned schema startup option; standalone APScheduler worker; PostgreSQL-ready durable state; atomic claim/quota updates; lease recovery | Clean SQLite migration is in CI; PostgreSQL deployment and multi-process load testing still required |
+| 6. Regression and live provider checks | Unit/regression suite; migration stage in CI; opt-in live tests for safe Salesforce read, Outlook flow verification, Reply identity and authenticated Orum webhook probe | Regression CI must finish green; live tests are skipped until provider credentials and endpoint are configured |
 
-## Important operational conditions
+## Important runtime behavior
 
-- The integration secrets are not in Git. Populate only your local .env.
-- Confirm Salesforce API names and object/field-level security. Missing email-opt-out or Do Not Call visibility must block execution.
-- The Power Automate flow must return `success=true` and, for verify, `connected=true` plus `senderEmail`.
-- Configure Reply.io API v3 credentials with the required reporting access. The webhook endpoint uses a secret URL path because the published Reply webhook envelope is documented but an HMAC signature header is not assumed. Redact the secret path from access logs.
-- Orum webhook availability depends on the Orum webhook entitlement and a publicly reachable HTTPS endpoint.
-- The Reply callback currently associates an event with the most recent local campaign matching that email address; if there is no match, it falls back to the first connected user. Validate this against the team's Reply account and Salesforce ownership model before team-wide use.
+- Start the web service and worker as separate processes. The worker command is `python -m app.worker`.
+- A cadence execution revalidates email eligibility before each run.
+- Daily sends are atomically reserved per user and local timezone.
+- A timeout, 5xx response, or worker crash while a contact is in `SENDING` is treated as `UNKNOWN`, not automatically retried.
+- A stale worker lease pauses the cadence and marks in-flight send attempts `UNKNOWN`.
+- The user must inspect Outlook Sent Items and explicitly reconcile an uncertain contact as ACCEPTED or NOT_SENT before the cadence can resume.
+- Campaign Manager's own marked Outlook Tasks are excluded from external engagement suppression, allowing a scheduled follow-up to continue.
+- Campaign edits cannot remove contacts with accepted/uncertain email sends or completed call activity.
+- Campaign deletion is a soft archive in this Python pass. It preserves audit history and does not delete the remote Salesforce Campaign record.
 
-## Remaining migration slices
+## External integration gates
 
-1. Port the source cadence scheduler with durable jobs, timezone rules, campaign locking, pause/resume and uncertain-send recovery.
-2. Complete saved campaign editing/resuming, campaign-level activity details and report parity.
-3. Add Alembic migrations, shared sessions, background worker and production-grade cross-process locking.
-4. Expand regression tests for OAuth, Salesforce pagination, filters, email delivery recovery, CRM Task sync, Orum retries, Reply event mapping and daily caps.
-5. Run tenant-backed integration tests for Salesforce, Power Automate, Orum and Reply.io before enabling live outreach.
+No integration credentials or live tenant were supplied in this execution. The live tests are therefore opt-in and may report skipped. A passing local test suite or a skipped provider test does not prove that your real environment is connected.
+
+Before live outreach, perform supervised sandbox checks for:
+1. Salesforce OAuth, field-level access, Task/CampaignMember write permissions and token refresh.
+2. Power Automate verify/send response shape, sender identity, attachments, and Outlook Sent Items.
+3. Reply API key scopes, report pagination, webhook URL setup, recipient-to-Contact resolution and Salesforce Task write.
+4. Orum webhook entitlement, public HTTPS delivery, signature format, correlation columns, call disposition mapping and Salesforce Task write.
+
+## Remaining production-readiness work
+
+- Run CI to green after the final commits and verify a PostgreSQL upgrade/test cycle.
+- Run concurrent worker/send load tests against PostgreSQL.
+- Set up production secrets, HTTPS, reverse-proxy redaction for the Reply callback path, backups, monitoring, log retention and alerting.
+- Complete sandbox UAT using your Salesforce and provider tenants before switching from test campaigns to real recipients.
