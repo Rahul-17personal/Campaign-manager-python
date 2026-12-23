@@ -25,6 +25,7 @@ from app.reply_sync import ingest_reply_activity, stable_event_hash
 from app.send_limits import reserve_daily_send_quota, local_send_date
 from app.cadence_schedule import next_cadence_run_at
 from app.models import CampaignCadence, CampaignRun, CampaignAudit
+from app.audience_metrics import start_audience_metrics_job, get_audience_metrics_job
 
 router = APIRouter()
 
@@ -208,6 +209,7 @@ async def accounts_overview(
     sort_order: str = "ASC",
     limit: int = Query(100, ge=1, le=200),
     next_records_url: str = "",
+    metrics_job_id: str = "",
     db: Session = Depends(get_db),
 ):
     user = require_user(request, db)
@@ -230,6 +232,8 @@ async def accounts_overview(
         (country, mapping["country"]), (state, mapping["state"]),
         (time_zone, mapping["time_zone"]), (hq_region, mapping["hq_region"]),
     ]
+    clauses = []
+    metrics = None
     if next_records_url:
         expected_prefix = f"/services/data/{settings.salesforce_api_version}/query/"
         if not next_records_url.startswith(expected_prefix) or "://" in next_records_url or next_records_url.startswith("//"):
@@ -238,8 +242,11 @@ async def accounts_overview(
             result = await sf.request("GET", next_records_url)
         except Exception as exc:
             raise HTTPException(502, "Salesforce account page failed: " + str(exc))
+        if metrics_job_id:
+            metrics = get_audience_metrics_job(metrics_job_id, user.id)
+            if metrics is None:
+                raise HTTPException(410, "The Account engagement calculation expired. Run Find accounts again.")
     else:
-        clauses = []
         for value, field_name in filters:
             if not value.strip():
                 continue
@@ -269,14 +276,33 @@ async def accounts_overview(
         for field_name in mapping.values():
             if field_name and field_name in readable and field_name not in select_fields:
                 select_fields.append(field_name)
-        soql = "SELECT " + ", ".join(select_fields) + " FROM Account"
-        if clauses:
-            soql += " WHERE " + " AND ".join(clauses)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        soql = "SELECT " + ", ".join(select_fields) + " FROM Account" + where
         soql += " ORDER BY " + sort_field + " " + direction + " LIMIT " + str(limit)
         try:
             result = await sf.query(soql)
         except Exception as exc:
             raise HTTPException(502, "Salesforce account query failed: " + str(exc))
+
+        # Run engagement metrics across every Contact belonging to the matching
+        # Accounts, not only the first page of Accounts shown in the table.
+        contact_soql = (
+            "SELECT Id, AccountId FROM Contact WHERE AccountId IN "
+            "(SELECT Id FROM Account" + where + ") ORDER BY Id"
+        )
+        try:
+            count_result = await sf.query(
+                "SELECT COUNT(Id) totalContacts FROM Contact WHERE AccountId IN "
+                "(SELECT Id FROM Account" + where + ")"
+            )
+            total_contact_count = int(count_result.get("records", [{}])[0].get("totalContacts") or 0)
+            metrics_job_id = start_audience_metrics_job(
+                user.id, sf, contact_soql, total_contact_count,
+                int(request.query_params.get("lookback_days") or settings.engagement_lookback_days),
+            )
+            metrics = get_audience_metrics_job(metrics_job_id, user.id)
+        except Exception as exc:
+            raise HTTPException(502, "The full-audience engagement calculation could not be started: " + str(exc))
 
     salesforce_rows = result.get("records", [])
     account_ids = [row.get("Id") for row in salesforce_rows if row.get("Id")]
@@ -293,12 +319,14 @@ async def accounts_overview(
                 for row in aggregate if row.get("AccountId")
             }
         except Exception:
-            # Contact counts are contextual preview data; they do not gate account discovery.
             contact_counts = {}
 
+    by_account = (metrics or {}).get("summary") or {}
+    by_account = by_account.get("by_account", {})
     records = []
     for row in salesforce_rows:
         account_id = row.get("Id")
+        account_metric = by_account.get(account_id, {})
         records.append({
             "id": account_id,
             "name": row.get("Name"),
@@ -310,18 +338,36 @@ async def accounts_overview(
             "state": row.get(mapping["state"]) if mapping["state"] else None,
             "time_zone": row.get(mapping["time_zone"]) if mapping["time_zone"] else None,
             "hq_region": row.get(mapping["hq_region"]) if mapping["hq_region"] else None,
-            "contact_count": contact_counts.get(account_id, 0),
+            "contact_count": account_metric.get("total_contacts", contact_counts.get(account_id, 0)),
+            "engaged_contact_count": account_metric.get("engaged_contacts"),
+            "not_engaged_contact_count": account_metric.get("not_engaged_contacts"),
         })
     return {
-        "total_size": result.get("totalSize", 0),
+        "total_size": result.get("totalSize", len(records)),
         "records": records,
         "next_records_url": result.get("nextRecordsUrl"),
-        "sort_by": sort_key,
+        "sort_by": sort_key if not next_records_url else None,
         "sort_order": direction if not next_records_url else None,
+        "metrics_job_id": metrics_job_id or None,
+        "metrics_status": (metrics or {}).get("status", "running"),
+        "metrics_processed": (metrics or {}).get("processed_contacts", 0),
+        "metrics_total": (metrics or {}).get("total_contacts", 0),
+        "metrics_summary": (metrics or {}).get("summary"),
+        "metrics_error": (metrics or {}).get("error"),
     }
 
+
+@router.get("/api/accounts/metrics")
+async def account_metrics(request: Request, job_id: str = Query(min_length=36, max_length=36), db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    result = get_audience_metrics_job(job_id, user.id)
+    if result is None:
+        raise HTTPException(404, "Account engagement calculation was not found or has expired.")
+    return result
+
+
 @router.get("/api/accounts/filter-options")
-async def account_filter_options(request: Request, country: str = "", db: Session = Depends(get_db)):
+async def account_filter_options(request: Request, country: list[str] = Query(default=[]), db: Session = Depends(get_db)):
     user = require_user(request, db)
     sf = SalesforceClient(user, db)
     described = await sf.describe("Account")
@@ -347,21 +393,25 @@ async def account_filter_options(request: Request, country: str = "", db: Sessio
         "time_zones": settings.sf_account_time_zone_field,
         "hq_regions": settings.sf_account_hq_region_field,
     }
+    selected_countries = list(dict.fromkeys(
+        item.strip() for value in country for item in value.split(",") if item.strip()
+    ))
+    country_constraint = ""
+    country_field_name = mapping["countries"]
+    if selected_countries and country_field_name and country_field_name in fields:
+        country_field = valid_field(country_field_name)
+        country_constraint = " AND " + country_field + " IN (" + ",".join(
+            soql_literal(item) for item in selected_countries
+        ) + ")"
     for option_key, field_name in mapping.items():
         if not field_name or field_name not in fields:
             continue
-        where = ""
-        if option_key == "states" and country.strip() and mapping["countries"] in fields:
-            values = [item.strip() for item in country.split(",") if item.strip()]
-            if values:
-                country_field = valid_field(mapping["countries"])
-                where = " WHERE " + country_field + (" = " if len(values) == 1 else " IN ")
-                where += soql_literal(values[0]) if len(values) == 1 else "(" + ",".join(soql_literal(item) for item in values) + ")"
         try:
             api_name = valid_field(field_name)
-            clause = where + (" AND " if where else " WHERE ") + api_name + " != null"
-            soql = "SELECT " + api_name + " FROM Account" + clause + " GROUP BY " + api_name + " ORDER BY " + api_name + " LIMIT 250"
-            rows = await sf.query_all(soql, 250)
+            restrict_by_country = option_key in {"states", "time_zones", "hq_regions"} and country_constraint
+            clause = " WHERE " + api_name + " != null" + (country_constraint if restrict_by_country else "")
+            soql = "SELECT " + api_name + " FROM Account" + clause + " GROUP BY " + api_name + " ORDER BY " + api_name + " LIMIT 500"
+            rows = await sf.query_all(soql, 500)
             result[option_key] = [str(row[api_name]) for row in rows if row.get(api_name) not in (None, "")]
         except Exception:
             result[option_key] = []
