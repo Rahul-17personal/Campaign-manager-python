@@ -1,10 +1,11 @@
-from app.eligibility import EMAIL_RE
+from app.eligibility import is_valid_email
 from app.salesforce import soql_literal, soql_in, valid_field
 
 def test_email_validation():
-    assert EMAIL_RE.fullmatch("person@example.com")
-    assert not EMAIL_RE.fullmatch("bad-email")
-    assert not EMAIL_RE.fullmatch("person@localhost")
+    assert is_valid_email("person@example.com")
+    assert not is_valid_email("bad-email")
+    assert not is_valid_email("person@localhost")
+    assert not is_valid_email(" person@example.com ")
 
 def test_soql_literal_escapes_quotes_and_backslashes():
     assert soql_literal("O'Reilly") == "'O\\'Reilly'"
