@@ -96,7 +96,7 @@ The configured HTTP-trigger flow receives JSON containing action=send, to, subje
 
 Reply API v3 uses base URL https://api.reply.io, v3 endpoints, and Bearer token authentication. The current app checks credentials via GET /v3/whoami and imports individual email activity via POST /v3/reporting/emails; configure REPLY_IO_API_KEY with reporting:read scope. The activity import is a backfill/sync path and stores each record idempotently.
 
-The optional webhook receiver expects HMAC-SHA256 hex in X-Reply-Signature over the raw body. Do not enable it publicly until this signature header is confirmed against your Reply workspace's actual webhook configuration. If unsupported, use the reporting sync route or authenticate through a trusted gateway. See docs/REPLY_IO.md.
+Reply webhooks use the nested event envelope (event.id, event.type, event.date, contact_fields.email). Protect the callback with a high-entropy secret URL path: configure the Reply webhook destination as https://your-public-host/webhooks/reply/<REPLY_IO_WEBHOOK_SECRET>. Treat the URL as a credential, redact it from access logs, and rotate it if exposed. The receiver stores each event idempotently and attempts to create a Salesforce Task when one unique Contact matches the recipient email. See docs/REPLY_IO.md.
 
 ## Orum
 

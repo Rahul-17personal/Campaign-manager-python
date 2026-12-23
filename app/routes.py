@@ -13,6 +13,7 @@ from app.security import current_user, encrypt_token, decrypt_token
 from app.salesforce import make_pkce, authorization_url, exchange_code, login_user, SalesforceClient, valid_field, soql_literal
 from app.eligibility import validate_contacts
 from app.integrations import send_power_automate, ReplyClient
+from app.reply_sync import ingest_reply_activity, stable_event_hash
 
 router = APIRouter()
 
@@ -184,16 +185,31 @@ async def reply_status(request: Request, db: Session = Depends(get_db)):
 
 @router.post("/api/integrations/reply/sync")
 async def reply_sync(request: Request, since: str = Query(...), until: str = Query(...), db: Session = Depends(get_db)):
-    user=require_user(request,db)
-    try: data=await ReplyClient().email_activity(since,until)
-    except Exception as exc: raise HTTPException(502,"Reply.io activity retrieval failed: "+str(exc))
-    items=data.get("items",[]) if isinstance(data,dict) else []; stored=0
+    user = require_user(request, db)
+    try:
+        data = await ReplyClient().email_activity(since, until)
+    except Exception as exc:
+        raise HTTPException(502, "Reply.io activity retrieval failed: " + str(exc))
+    items = data.get("items", []) if isinstance(data, dict) else []
+    counts = {"stored": 0, "synced": 0, "unmatched": 0, "ambiguous": 0, "failed": 0, "duplicates": 0}
     for item in items:
-        ext=str(item.get("id") or item.get("eventId") or hashlib.sha256(json.dumps(item,sort_keys=True).encode()).hexdigest())
-        exists=db.query(ActivityEvent).filter_by(provider="REPLY_IO",external_id=ext).one_or_none()
-        if exists: continue
-        kind="email_replied" if item.get("isReplied") else "email_opened" if item.get("isOpened") else "email_bounced" if item.get("isBounced") else "email_sent"
-        db.add(ActivityEvent(user_id=user.id,provider="REPLY_IO",external_id=ext,contact_email=item.get("email"),event_type=kind,payload=item,sync_status="PENDING"))
-        stored+=1
-    db.commit()
-    return {"received":len(items),"stored":stored,"has_more":data.get("hasMore",False)}
+        if not isinstance(item, dict):
+            continue
+        external_id = str(item.get("id") or item.get("eventId") or stable_event_hash(item))
+        if item.get("isReplied"):
+            event_type = "email_replied"
+        elif item.get("isBounced"):
+            event_type = "email_bounced"
+        else:
+            event_type = "email_sent"
+        email = item.get("email")
+        email = email.strip() if isinstance(email, str) and email.strip() else None
+        result = await ingest_reply_activity(db=db, user=user, external_id=external_id, event_type=event_type, event_at=item.get("deliveryDate") if isinstance(item.get("deliveryDate"), str) else None, contact_email=email, payload=item)
+        if result.get("duplicate"):
+            counts["duplicates"] += 1
+        else:
+            counts["stored"] += 1
+            status = result.get("status")
+            if status in counts:
+                counts[status] += 1
+    return {"received": len(items), **counts, "has_more": data.get("hasMore", False) if isinstance(data, dict) else False}
