@@ -1,0 +1,67 @@
+import asyncio
+
+from app import audience_metrics
+
+
+class FakeSalesforceClient:
+    async def query(self, soql):
+        return {
+            "records": [
+                {"Id": "003000000000001", "AccountId": "001000000000001"},
+                {"Id": "003000000000002", "AccountId": "001000000000001"},
+                {"Id": "003000000000003", "AccountId": "001000000000001"},
+                {"Id": "003000000000004", "AccountId": "001000000000002"},
+            ],
+            "nextRecordsUrl": None,
+        }
+
+    async def request(self, method, url):
+        raise AssertionError("The test Contact query should fit in one page.")
+
+    async def query_all(self, soql, max_records=5000):
+        if "FROM Task" in soql:
+            return [
+                {"WhoId": "003000000000001", "TaskSubtype": "Email"},
+                {"WhoId": "003000000000003", "TaskSubtype": "Call"},
+            ]
+        if "FROM EmailMessageRelation" in soql:
+            return [{"RelationId": "003000000000001"}]
+        raise AssertionError("Unexpected SOQL: " + soql)
+
+
+def test_account_metrics_are_calculated_per_account_and_scoped_to_user():
+    async def scenario():
+        job_id = audience_metrics.start_audience_metrics_job(
+            user_id=77,
+            client=FakeSalesforceClient(),
+            contact_soql="SELECT Id, AccountId FROM Contact",
+            total_contacts=4,
+            lookback_days=90,
+        )
+        await audience_metrics._TASKS[job_id]
+        return (
+            audience_metrics.get_audience_metrics_job(job_id, 77),
+            audience_metrics.get_audience_metrics_job(job_id, 78),
+        )
+
+    snapshot, other_user_snapshot = asyncio.run(scenario())
+
+    assert snapshot is not None
+    assert snapshot["status"] == "completed"
+    assert snapshot["processed_contacts"] == 4
+    assert snapshot["summary"]["total_contacts"] == 4
+    assert snapshot["summary"]["engaged"] == 2
+    assert snapshot["summary"]["not_engaged"] == 2
+    assert snapshot["summary"]["email_engaged"] == 1
+    assert snapshot["summary"]["call_engaged"] == 1
+    assert snapshot["summary"]["by_account"]["001000000000001"] == {
+        "total_contacts": 3,
+        "engaged_contacts": 2,
+        "not_engaged_contacts": 1,
+    }
+    assert snapshot["summary"]["by_account"]["001000000000002"] == {
+        "total_contacts": 1,
+        "engaged_contacts": 0,
+        "not_engaged_contacts": 1,
+    }
+    assert other_user_snapshot is None
