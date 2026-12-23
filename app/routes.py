@@ -51,10 +51,22 @@ class EmailSend(BaseModel):
     @field_validator("cc", "bcc")
     @classmethod
     def validate_addresses(cls, values):
-        import re
-        if any(not re.fullmatch(r"^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", item.strip()) for item in values):
-            raise ValueError("CC and BCC entries must be valid email addresses.")
-        return [item.strip() for item in values]
+        cleaned = []
+        for value in values:
+            candidate = value.strip()
+            local, separator, domain = candidate.partition("@")
+            if (
+                not separator
+                or not local
+                or not domain
+                or any(character.isspace() for character in candidate)
+                or "." not in domain
+                or domain.startswith(".")
+                or domain.endswith(".")
+            ):
+                raise ValueError("CC and BCC entries must be valid email addresses.")
+            cleaned.append(candidate)
+        return cleaned
 
 @router.get("/auth/salesforce/login")
 async def salesforce_login(request: Request):
