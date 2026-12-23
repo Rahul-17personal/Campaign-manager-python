@@ -93,6 +93,8 @@ class EmailAttachment(BaseModel):
     contentType: str = Field(min_length=1, max_length=120)
     contentBytes: str = Field(min_length=4, max_length=4200000)
 
+CadenceCreate.model_rebuild()
+
 class EmailSend(BaseModel):
     subject: str = Field(min_length=1, max_length=255)
     html: str = Field(min_length=1, max_length=50000)
