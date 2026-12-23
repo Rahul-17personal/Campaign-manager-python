@@ -67,19 +67,11 @@
   <div class="criteria-divider"></div>
   <div class="criteria-block">
     <div class="criteria-title"><span>02</span><div><strong>Market and industry</strong><small>Choose the geographies and industries you want to reach.</small></div></div>
-    <div class="criteria-grid three">
-      <label>Country<input id="country" list="countries-list" placeholder="All countries"><datalist id="countries-list"></datalist></label>
-      <label>Industry groups<input id="industry-group" list="industry-groups-list" placeholder="All industry groups"><datalist id="industry-groups-list"></datalist></label>
-      <label>Individual industries<input id="industry" list="industries-list" placeholder="All industries"><datalist id="industries-list"></datalist></label>
+    <div class="criteria-grid three market-multiselect-grid">
+      <div id="filter-country" class="multi-select-slot" data-filter-label="Country" data-filter-key="countries"></div>
+      <div id="filter-industry-groups" class="multi-select-slot" data-filter-label="Industry groups" data-filter-key="industryGroups"></div>
+      <div id="filter-industries" class="multi-select-slot" data-filter-label="Individual industries" data-filter-key="industries"></div>
     </div>
-    <details class="advanced-criteria">
-      <summary>More geography filters <span>State · Time zone · Account HQ region</span></summary>
-      <div class="criteria-grid three advanced-grid">
-        <label>State<input id="state" list="states-list" placeholder="All states"><datalist id="states-list"></datalist></label>
-        <label>Time zone<input id="time-zone" list="time-zones-list" placeholder="All time zones"><datalist id="time-zones-list"></datalist></label>
-        <label>Account HQ region<input id="hq-region" list="hq-regions-list" placeholder="All HQ regions"><datalist id="hq-regions-list"></datalist></label>
-      </div>
-    </details>
   </div>
   <footer class="criteria-footer"><span><i></i> Review your filters before querying Salesforce.</span><button class="primary-action" id="search-accounts" type="button"><span>⌕</span> Find accounts <b>→</b></button></footer>
 </section>
@@ -103,17 +95,30 @@
   </header>
   <div class="account-filter-bar">
     <div class="filter-bar-heading"><strong>▽ Filter and sort Accounts</strong><span id="account-filter-summary">Use these filters to refine the account list.</span><button class="text-button" type="button" id="clear-account-filters">Clear filters</button></div>
-    <div class="criteria-grid account-filter-grid">
-      <label>Account name<input id="account-search" placeholder="Search account, industry, country, timezone or HQ region"></label>
-      <label>State<input id="state-list-filter" placeholder="All states"></label>
-      <label>Time zone<input id="time-zone-list-filter" placeholder="All time zones"></label>
-      <label>Account HQ region<input id="hq-region-list-filter" placeholder="All HQ regions"></label>
-      <label>Sort order<select id="account-sort-by"><option value="name">Account name</option><option value="industry">Industry</option><option value="country">Country</option><option value="state">State</option><option value="time_zone">Time zone</option><option value="hq_region">Account HQ region</option></select></label>
-      <label>Direction<select id="account-sort-order"><option value="ASC">Ascending</option><option value="DESC">Descending</option></select></label>
+    <div class="account-filter-top-grid">
+      <label class="account-search-field">Account name<input id="account-search" placeholder="Search account, industry, country, time zone or HQ region"></label>
+      <div id="account-state-filter" class="multi-select-slot" data-filter-label="State" data-filter-key="states"></div>
+      <div id="account-time-zone-filter" class="multi-select-slot" data-filter-label="Time zone" data-filter-key="timeZones"></div>
+      <div id="account-hq-region-filter" class="multi-select-slot" data-filter-label="Account HQ region" data-filter-key="hqRegions"></div>
+      <label class="account-sort-field"><span>↕ SORT ORDER</span><select id="account-sort-by">
+        <option value="not-engaged-desc">Most non-engaged contacts · highest first</option>
+        <option value="not-engaged-asc">Fewest non-engaged contacts · lowest first</option>
+        <option value="engaged-desc">Most engaged contacts · highest first</option>
+        <option value="engaged-asc">Fewest engaged contacts · lowest first</option>
+        <option value="contacts-desc">Most contacts · highest first</option>
+        <option value="contacts-asc">Fewest contacts · lowest first</option>
+        <option value="name">Account name (A–Z)</option>
+      </select></label>
     </div>
+    <div class="account-range-filters">
+      <div class="account-range-filter"><span>Total contacts</span><input type="number" id="min-total-contacts" min="0" placeholder="Min" disabled><input type="number" id="max-total-contacts" min="0" placeholder="Max" disabled></div>
+      <div class="account-range-filter"><span>Engaged contacts</span><input type="number" id="min-engaged-contacts" min="0" placeholder="Min" disabled><input type="number" id="max-engaged-contacts" min="0" placeholder="Max" disabled></div>
+      <div class="account-range-filter"><span>Not engaged contacts</span><input type="number" id="min-not-engaged-contacts" min="0" placeholder="Min" disabled><input type="number" id="max-not-engaged-contacts" min="0" placeholder="Max" disabled></div>
+    </div>
+    <small id="account-metrics-status" class="account-filter-hint">Per-account contact engagement is being calculated. Count filters will unlock when it finishes.</small>
   </div>
   <div class="table-wrap workflow-table-wrap">
-    <table><thead><tr><th><input id="select-all-accounts" type="checkbox" aria-label="Select all accounts on this page"></th><th>Account name</th><th>Industry</th><th>Industry group</th><th>Country</th><th>State</th><th>Time zone</th><th>HQ region</th><th>Contacts</th></tr></thead>
+    <table><thead><tr><th><input id="select-all-accounts" type="checkbox" aria-label="Select all displayed accounts"></th><th>Account</th><th>Industry</th><th>Country / State</th><th>Time zone</th><th>HQ region</th><th>Total contacts</th><th>Engaged</th><th>Not engaged</th></tr></thead>
       <tbody id="account-rows"><tr><td colspan="9" class="empty">Click Find accounts to load your Salesforce audience.</td></tr></tbody>
     </table>
   </div>
