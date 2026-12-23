@@ -9,7 +9,7 @@ The Python application now includes the complete first migration pass for campai
 Implemented:
 - Python-rendered UI with FastAPI + Jinja2 + static JavaScript/CSS; no Next.js runtime.
 - Salesforce OAuth Web Server flow with PKCE and per-user Salesforce REST access; tokens encrypted at rest.
-- Salesforce Account-first discovery with custom mappings for Industry, optional Team/Campaign Type, Country, State, Time Zone and HQ Region; multi-value filters, dynamic picklist suggestions and Salesforce continuation cursors.
+- Salesforce Account-first discovery with custom mappings for Industry, optional Industry Group, Team and Campaign Type, Country, State, Time Zone and HQ Region; multi-value filters, dynamic picklist suggestions, account sorting, visible contact counts and Salesforce continuation cursors.
 - Contact search, account-first selection, top-10 non-engaged preselection, manual selection, and contact add/remove on existing campaigns.
 - Shared engagement calculation using TaskSubtype and EmailMessageRelation; Campaign Manager's own Outlook send Tasks do not suppress the next cadence follow-up.
 - Fail-closed email/call eligibility and 50-contact batches. Eligibility is revalidated before send and Orum export.
@@ -125,7 +125,7 @@ The cadence worker uses atomic conditional updates and database lease expiry, so
 
 Defaults in .env:
 - Account: Industry, Country__c, State__c, Time_zone__c, Account_HQ_Region_c__c.
-- Optional Account filters: SF_ACCOUNT_TEAM_FIELD and SF_ACCOUNT_CAMPAIGN_TYPE_FIELD.
+- Optional Account filters: SF_ACCOUNT_INDUSTRY_GROUP_FIELD, SF_ACCOUNT_TEAM_FIELD and SF_ACCOUNT_CAMPAIGN_TYPE_FIELD.
 - Contact: Email, Phone, MobilePhone, HasOptedOutOfEmail, DoNotCall.
 
 Confirm exact API names and field-level security in your org. Email requires a valid email address and explicitly false opt-out; calling requires MobilePhone and explicitly false DoNotCall. If status cannot be read, the contact is blocked. Recent Salesforce TaskSubtype and EmailMessageRelation activity is used for engagement. Campaign Manager's own outbound Tasks are ignored for future cadence suppression.
