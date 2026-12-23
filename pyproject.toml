@@ -1,0 +1,9 @@
+[project]
+name = "campaign-manager-python"
+version = "0.1.0"
+description = "Python-first Salesforce campaign management application"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
