@@ -8,10 +8,26 @@ on:
   pull_request:
     branches:
       - main
+  workflow_dispatch:
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: sqlite:///./data/campaign_manager_ci.db
+      APP_ENV: test
+      APP_TIMEZONE: Asia/Kolkata
+      SESSION_SECRET: ci-session-secret-not-used-outside-tests
+      TOKEN_ENCRYPTION_KEY: ci-token-encryption-key-not-used-outside-tests
+      AUTO_MIGRATE_ENABLED: "false"
+      RUN_LIVE_INTEGRATION_TESTS: ${{ vars.RUN_LIVE_INTEGRATION_TESTS || '0' }}
+      LIVE_SF_ACCESS_TOKEN: ${{ secrets.LIVE_SF_ACCESS_TOKEN }}
+      LIVE_SF_INSTANCE_URL: ${{ secrets.LIVE_SF_INSTANCE_URL }}
+      POWER_AUTOMATE_FLOW_URL: ${{ secrets.POWER_AUTOMATE_FLOW_URL }}
+      POWER_AUTOMATE_SHARED_SECRET: ${{ secrets.POWER_AUTOMATE_SHARED_SECRET }}
+      REPLY_IO_API_KEY: ${{ secrets.REPLY_IO_API_KEY }}
+      LIVE_ORUM_WEBHOOK_URL: ${{ secrets.LIVE_ORUM_WEBHOOK_URL }}
+      ORUM_WEBHOOK_SIGNING_KEY: ${{ secrets.ORUM_WEBHOOK_SIGNING_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,7 +38,11 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-      - name: Compile application
-        run: python -m compileall -q app
-      - name: Run tests
+      - name: Compile application and migration scripts
+        run: python -m compileall -q app migrations tests
+      - name: Apply database migrations to a clean SQLite database
+        run: |
+          mkdir -p data
+          alembic upgrade head
+      - name: Run regression and integration-readiness tests
         run: pytest -q
