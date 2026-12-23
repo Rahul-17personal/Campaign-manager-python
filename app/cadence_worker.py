@@ -48,11 +48,15 @@ def recover_stale_cadences() -> int:
             for contact in changed:
                 contact.email_status = "UNKNOWN"
                 contact.last_error = "The worker stopped during delivery. Check Outlook Sent Items and reconcile this contact before resuming."
-            db.query(EmailSendLog).filter(
+            pending_logs = db.query(EmailSendLog).filter(
                 EmailSendLog.campaign_id == cadence.campaign_id,
                 EmailSendLog.status == "SENDING",
-                EmailSendLog.created_at <= (cadence.last_run_started_at or cutoff),
-            ).update({
+            )
+            if run:
+                pending_logs = pending_logs.filter(EmailSendLog.campaign_run_id == run.id)
+            elif cadence.last_run_started_at:
+                pending_logs = pending_logs.filter(EmailSendLog.created_at >= cadence.last_run_started_at)
+            pending_logs.update({
                 "status": "UNKNOWN",
                 "failure_reason": "Worker lease expired while the Outlook delivery result was unknown.",
             }, synchronize_session=False)
