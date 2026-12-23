@@ -1,7 +1,7 @@
 from app.salesforce import SalesforceClient, soql_literal
 
-async def log_outlook_email_task(sf: SalesforceClient, campaign, contact: dict, subject: str, sender_email: str, sent_at: str) -> tuple[str | None, str | None]:
-    marker = "[CM-OUTLOOK:" + campaign.id + ":" + contact["salesforce_contact_id"] + "]"
+async def log_outlook_email_task(sf: SalesforceClient, campaign, contact: dict, subject: str, sender_email: str, sent_at: str, activity_key: str | None = None) -> tuple[str | None, str | None]:
+    marker = "[CM-OUTLOOK:" + (activity_key or (campaign.id + ":" + contact["salesforce_contact_id"])) + "]"
     task_subject = (marker + " " + campaign.name)[:255]
     described = await sf.describe("Task")
     fields = {item["name"]: item for item in described.get("fields", [])}
