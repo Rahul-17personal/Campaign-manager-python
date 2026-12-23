@@ -54,7 +54,7 @@
     <label>CC<input id="detail-email-cc" placeholder="person@example.com"></label>
     <label>BCC<input id="detail-email-bcc" placeholder="audit@example.com"></label>
   </div>
-  <label class="block-label">HTML email<textarea id="detail-email-html" rows="7" placeholder="Merge fields: {{firstName}}, {{lastName}}, {{fullName}}, {{email}}, {{accountName}}, {{industry}}, {{campaignName}}, {{senderName}}"></textarea></label>
+  <label class="block-label">HTML email<textarea id="detail-email-html" rows="7" placeholder="Merge fields: &#123;&#123;firstName&#125;&#125;, &#123;&#123;lastName&#125;&#125;, &#123;&#123;fullName&#125;&#125;, &#123;&#123;email&#125;&#125;, &#123;&#123;accountName&#125;&#125;, &#123;&#123;industry&#125;&#125;, &#123;&#123;campaignName&#125;&#125;, &#123;&#123;senderName&#125;&#125;"></textarea></label>
   <label class="block-label">Attachments<input id="detail-attachments" type="file" multiple></label>
   <button class="button button-primary" id="detail-send">Send through Outlook</button>
   <div id="detail-send-message" class="message" role="status"></div>
@@ -73,11 +73,11 @@
     <label><input type="checkbox" value="1"> Mon</label><label><input type="checkbox" value="2"> Tue</label><label><input type="checkbox" value="3"> Wed</label><label><input type="checkbox" value="4"> Thu</label><label><input type="checkbox" value="5"> Fri</label><label><input type="checkbox" value="6"> Sat</label><label><input type="checkbox" value="0"> Sun</label>
   </div>
   <div class="edit-grid">
-    <label>Cadence email subject<input id="cad-subject" placeholder="Follow-up: {{accountName}}"></label>
+    <label>Cadence email subject<input id="cad-subject" placeholder="Follow-up: &#123;&#123;accountName&#125;&#125;"></label>
     <label>Cadence CC<input id="cad-cc"></label>
     <label>Cadence BCC<input id="cad-bcc"></label>
   </div>
-  <label class="block-label">Cadence HTML<textarea id="cad-html" rows="6" placeholder="Hello {{firstName}}, …"></textarea></label>
+  <label class="block-label">Cadence HTML<textarea id="cad-html" rows="6" placeholder="Hello &#123;&#123;firstName&#125;&#125;, …"></textarea></label>
   <label class="block-label">Cadence attachments<input id="cad-attachments" type="file" multiple></label>
   <div class="toolbar-actions">
     <button class="button button-primary" id="save-cadence">Save / replace cadence</button>
