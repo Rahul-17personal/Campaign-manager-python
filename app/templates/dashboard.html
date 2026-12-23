@@ -4,143 +4,209 @@
 
 <section class="auth-left">
   <div class="auth-brand-row">
-    <a class="auth-brand" href="/" aria-label="Campaign Manager home">
-      <span class="auth-brand-mark">CM</span>
-      <span class="auth-wordmark"><strong>campaign</strong><span>manager</span></span>
-    </a>
+    <a class="auth-brand" href="/" aria-label="Campaign Manager home"><span class="auth-brand-mark">CM</span><span class="auth-wordmark"><strong>campaign</strong><span>manager</span></span></a>
     <span class="auth-workspace-pill">SALESFORCE WORKSPACE</span>
   </div>
   <div class="auth-intro">
     <p class="auth-eyebrow">YOUR OUTREACH WORKSPACE</p>
     <h1>Find the <span class="auth-highlight">right people.</span><br> Create more opportunities.</h1>
     <p class="auth-description">Discover target accounts, understand engagement, and coordinate personalised outreach from one connected Salesforce workspace.</p>
-    <a class="auth-salesforce-button" href="/auth/salesforce/login">
-      <span class="auth-salesforce-cloud" aria-hidden="true">☁</span>
-      <span>Continue with Salesforce</span>
-      <span class="auth-button-arrow" aria-hidden="true">→</span>
-    </a>
+    <a class="auth-salesforce-button" href="/auth/salesforce/login"><span class="auth-salesforce-cloud">☁</span><span>Continue with Salesforce</span><span class="auth-button-arrow">→</span></a>
     <div class="auth-assurance"><span class="auth-assurance-dot"></span><span>Secure sign-in with your own Salesforce account</span><span class="auth-assurance-divider">·</span><span>Access follows your Salesforce permissions</span></div>
   </div>
-  <div class="auth-steps" aria-label="Campaign Manager workflow">
-    <div><span>01</span><strong>Discover</strong><small>Build your audience</small></div>
-    <div><span>02</span><strong>Understand</strong><small>See engagement</small></div>
-    <div><span>03</span><strong>Engage</strong><small>Grow pipeline</small></div>
-  </div>
+  <div class="auth-steps"><div><span>01</span><strong>Discover</strong><small>Build your audience</small></div><div><span>02</span><strong>Understand</strong><small>See engagement</small></div><div><span>03</span><strong>Engage</strong><small>Grow pipeline</small></div></div>
 </section>
 <aside class="auth-right">
-  <div class="auth-orb auth-orb-one"></div>
-  <div class="auth-orb auth-orb-two"></div>
+  <div class="auth-orb auth-orb-one"></div><div class="auth-orb auth-orb-two"></div>
   <div class="auth-art-content">
     <div class="auth-art-kicker"><span></span> CAMPAIGN INTELLIGENCE</div>
-    <div class="auth-art-heading">
-      <h2>Less list building.<br><span>More conversations.</span></h2>
-      <p>Bring Salesforce accounts, contacts, email, calling and opportunities into one clear workflow.</p>
-    </div>
-    <section class="auth-flow-board" aria-label="Connected campaign workflow preview">
+    <div class="auth-art-heading"><h2>Less list building.<br><span>More conversations.</span></h2><p>Bring Salesforce accounts, contacts, email, calling and opportunities into one clear workflow.</p></div>
+    <section class="auth-flow-board">
       <div class="auth-flow-board-heading"><span>ONE CONNECTED WORKFLOW</span><span class="auth-flow-live"><i></i> LIVE SALESFORCE DATA</span></div>
       <div class="auth-flow-card"><span class="auth-flow-icon icon-purple">▦</span><span class="auth-flow-copy"><strong>Account discovery</strong><small>Find target companies and the right contacts</small></span><span class="auth-flow-check">✓</span></div>
       <div class="auth-flow-connector"></div>
       <div class="auth-flow-card"><span class="auth-flow-icon icon-blue">♙</span><span class="auth-flow-copy"><strong>Audience intelligence</strong><small>Understand engagement and eligibility</small></span><span class="auth-flow-check">✓</span></div>
       <div class="auth-flow-connector"></div>
       <div class="auth-flow-card"><span class="auth-flow-icon icon-green">✉</span><span class="auth-flow-copy"><strong>Coordinated outreach</strong><small>Email and calling campaigns in one place</small></span><span class="auth-flow-arrow">→</span></div>
-      <div class="auth-flow-channels" aria-hidden="true"><span>✉</span><span>⌕</span><span>▥</span><span>⌁</span><span>✧</span></div>
+      <div class="auth-flow-channels"><span>✉</span><span>⌕</span><span>▥</span><span>⌁</span><span>✧</span></div>
     </section>
-    <div class="auth-art-footer"><span>BUILT FOR MORE MEANINGFUL CUSTOMER CONVERSATIONS</span><span>CAMPAIGN MANAGER <b>·</b> 01</span></div>
+    <div class="auth-art-footer"><span>BUILT FOR MORE MEANINGFUL CUSTOMER CONVERSATIONS</span><span>CAMPAIGN MANAGER · 01</span></div>
   </div>
 </aside>
 
 {% else %}
+<div class="workspace-breadcrumb"><span>Workspace</span><b>/</b><strong>Discover contacts</strong><span class="breadcrumb-spacer"></span><span class="connected-label"><i></i> Salesforce connected</span></div>
 
-<section class="page-head">
-  <div><div class="eyebrow">OVERVIEW</div><h1>Campaign discovery</h1><p>Build account-first audiences, review contact engagement and create campaigns.</p></div>
-  <div class="status-chip"><span class="online-dot"></span>{% if user %}Salesforce connected{% else %}Salesforce not connected{% endif %}</div>
+<section class="discover-hero">
+  <div><div class="discover-kicker">CAMPAIGN INTELLIGENCE</div><h1>Discover your next customers</h1><p>Find the right accounts and contacts, backed by real Salesforce engagement data.</p></div>
+  <div class="step-track"><span class="step-pill active"><b>01</b> Audience</span><i></i><span class="step-pill" id="step-accounts"><b>02</b> Accounts</span><i></i><span class="step-pill" id="step-contacts"><b>03</b> Contacts</span></div>
 </section>
 
-<div class="metric-grid">
-  <div class="metric-card"><span>Saved campaigns</span><strong id="metric-campaigns">{{ campaigns|length }}</strong><small>In this workspace</small></div>
-  <div class="metric-card"><span>Contacts per batch</span><strong>50</strong><small>Personalized send limit</small></div>
-  <div class="metric-card"><span>Engagement window</span><strong>{{ settings.engagement_lookback_days }}d</strong><small>Default lookback</small></div>
-  <div class="metric-card"><span>CRM owner</span><strong class="metric-owner">{{ user.username or "Connected" }}</strong><small>Salesforce identity</small></div>
-</div>
-<section class="panel" id="discovery">
-  <div class="panel-heading"><div><div class="eyebrow">STEP 1 · ACCOUNT DISCOVERY</div><h2>Find matching accounts</h2><p>Filter using your Salesforce account fields. Select accounts to load their contacts.</p></div><button class="button button-primary" id="search-accounts">Search accounts</button></div>
-  <div class="ai-prompt">
-    <div><strong>Build filters from a prompt</strong><small>Describe the audience in plain language. Claude returns filter values for you to review.</small></div>
-    <textarea id="campaign-prompt" rows="2" placeholder="Find banking accounts in India, in IST, with contacts not engaged in the last 90 days"></textarea>
-    <button class="button button-light" id="parse-campaign-prompt">Generate filters</button>
-    <span id="ai-prompt-message" class="message" role="status"></span>
-  </div>
-  <div class="filter-grid">
-    <label>Industry<input id="industry" list="industries-list" placeholder="e.g. Banking"><datalist id="industries-list"></datalist></label>
-    <label>Industry group<input id="industry-group" list="industry-groups-list" placeholder="Optional mapped field"><datalist id="industry-groups-list"></datalist></label>
-    <label>Team<input id="team" list="teams-list" placeholder="Optional mapped field"><datalist id="teams-list"></datalist></label>
-    <label>Campaign type<input id="campaign-type" list="campaign-types-list" placeholder="Optional mapped field"><datalist id="campaign-types-list"></datalist></label>
-    <label>Country<input id="country" list="countries-list" placeholder="Country__c value"><datalist id="countries-list"></datalist></label>
-    <label>State<input id="state" list="states-list" placeholder="State__c value"><datalist id="states-list"></datalist></label>
-    <label>Time zone<input id="time-zone" list="time-zones-list" placeholder="Time_zone__c value"><datalist id="time-zones-list"></datalist></label>
-    <label>HQ region<input id="hq-region" list="hq-regions-list" placeholder="Account_HQ_Region_c__c"><datalist id="hq-regions-list"></datalist></label>
-    <label>Engagement days<input id="lookback-days" type="number" min="1" max="3650" value="90"></label>
-  </div>
-  <div class="account-sort"><label>Sort accounts by<select id="account-sort-by"><option value="name">Account name</option><option value="industry">Industry</option><option value="industry_group">Industry group</option><option value="team">Team</option><option value="campaign_type">Campaign type</option><option value="country">Country</option><option value="state">State</option><option value="time_zone">Time zone</option><option value="hq_region">HQ region</option></select></label><label>Order<select id="account-sort-order"><option value="ASC">Ascending</option><option value="DESC">Descending</option></select></label></div>
-  <div class="toolbar"><div id="account-summary" class="muted">No account search has been run.</div><div class="toolbar-actions"><button class="button button-light" id="load-more-accounts" hidden>Load more</button><button class="button button-primary" id="load-contacts" disabled>Load contacts from selected accounts</button></div></div>
-  <div class="table-wrap"><table><thead><tr><th><input id="select-all-accounts" type="checkbox" aria-label="Select all accounts on this page"></th><th>Account</th><th>Industry</th><th>Industry group</th><th>Team</th><th>Campaign type</th><th>Country</th><th>State</th><th>Time zone</th><th>HQ region</th><th>Contacts</th></tr></thead><tbody id="account-rows"><tr><td colspan="11" class="empty">Search to load matching Salesforce accounts.</td></tr></tbody></table></div>
-  <div id="discovery-message" class="message" role="status"></div>
-</section>
-<section class="panel" id="contact-stage" hidden>
-  <div class="panel-heading"><div><div class="eyebrow">STEP 2 · CONTACT SELECTION</div><h2>Review contacts and engagement</h2><p>Top 10 non-engaged contacts are preselected. You can change the selection manually; eligibility is revalidated when you save.</p></div><button class="button button-light" id="load-more-contacts" hidden>Load more contacts</button></div>
-  <div class="selection-toolbar">
-    <label>Campaign channel<select id="campaign-channel"><option value="EMAIL">Email campaign</option><option value="CALL">Calling campaign</option></select></label>
-    <div class="count-pills"><span id="contact-count">0 contacts</span><span id="selected-count">0 selected</span><span id="excluded-count">0 engaged</span></div>
-  </div>
-  <div class="table-wrap"><table><thead><tr><th></th><th>Contact</th><th>Account</th><th>Email</th><th>Mobile</th><th>Engagement</th><th>Eligibility flags</th></tr></thead><tbody id="contact-rows"><tr><td colspan="7" class="empty">Select accounts and load contacts.</td></tr></tbody></table></div>
-  <div class="create-campaign">
-    <label>Campaign name<input id="campaign-name" placeholder="e.g. India Banking Outreach - December"></label>
-    <button class="button button-primary" id="create-campaign" disabled>Create campaign</button>
-  </div>
-  <div id="campaign-message" class="message" role="status"></div>
-  <div id="send-panel" class="send-panel" hidden>
-    <div class="eyebrow">EMAIL COMPOSER</div><h3>Send through connected Outlook</h3>
-    <p>Power Automate uses the Office 365 Outlook connection configured in your flow.</p>
-    <label>Subject<input id="email-subject" placeholder="Email subject"></label>
-    <label>CC (comma-separated)<input id="email-cc" placeholder="colleague@example.com"></label>
-    <label>BCC (comma-separated)<input id="email-bcc" placeholder="audit@example.com"></label>
-    <label>HTML message<textarea id="email-html" rows="6" placeholder="Write your email. Merge fields: {{firstName}}, {{lastName}}, {{fullName}}, {{email}}, {{accountName}}, {{industry}}, {{campaignName}}, {{senderName}}"></textarea></label>
-    <label>Attachments<input id="email-attachments" type="file" multiple></label>
-    <small class="muted">Up to 8 attachments and 2.8 MB combined. Images are sent as file attachments, not inline CID images.</small>
-    <button class="button button-primary" id="send-campaign">Send through Outlook</button>
-    <div id="send-message" class="message"></div>
-  </div>
-</section>
-<section class="panel" id="campaigns">
-  <div class="panel-heading"><div><div class="eyebrow">YOUR WORK</div><h2>Saved campaigns</h2><p>Campaigns saved by your Salesforce identity.</p></div><button class="button button-light" id="refresh-campaigns">Refresh</button></div>
-  <div id="saved-campaigns" class="campaign-list">
-  {% if campaigns %}{% for campaign in campaigns %}<div class="campaign-row"><div class="campaign-icon">✦</div><div class="campaign-meta"><strong>{{ campaign.name }}</strong><small>{{ campaign.channel }} · {{ campaign.created_at.strftime("%d %b %Y") }}</small></div><span class="tag">{{ campaign.status }}</span><span class="muted">{{ campaign.contacts|length }} contacts</span></div>{% endfor %}{% else %}<div class="empty-block">No campaigns saved yet.</div>{% endif %}
-  </div>
-</section>
-<section class="panel integrations" id="integrations"><div class="eyebrow">CONNECTED SERVICES</div><h2>Integration framework</h2><div class="integration-grid">
-  <div class="integration-card"><span class="integration-symbol sf">S</span><div><strong>Salesforce</strong><small>OAuth + per-user REST API</small></div></div>
-  <div class="integration-card"><span class="integration-symbol outlook">O</span><div><strong>Outlook</strong><small>Power Automate send workflow</small></div></div>
-  <div class="integration-card"><span class="integration-symbol reply">R</span><div><strong>Reply.io</strong><small>API v3 + activity sync</small></div></div>
-  <div class="integration-card"><span class="integration-symbol orum">↗</span><div><strong>Orum</strong><small>CSV handoff + signed webhook</small></div></div>
-  <div class="integration-card"><span class="integration-symbol claude">✳</span><div><strong>Claude</strong><small>Natural-language campaign filters</small></div></div>
-</div>
-  <div class="integration-tools">
-    <div class="integration-tool">
-      <div><strong>Outlook connection</strong><small id="outlook-status-text">Not checked</small></div>
-      <button class="button button-light" id="check-outlook">Check connection</button>
-    </div>
-    <div class="integration-tool">
-      <div><strong>Reply.io activity synchronization</strong><small id="reply-status-text">Not checked</small></div>
-      <button class="button button-light" id="check-reply">Check connection</button>
-    </div>
-    <div class="integration-tool reply-sync-tool">
-      <label>From <input type="date" id="reply-since"></label>
-      <label>To <input type="date" id="reply-until"></label>
-      <button class="button button-primary" id="sync-reply">Sync Reply activities to Salesforce</button>
-      <span id="reply-sync-message" class="message" role="status"></span>
-    </div>
+<section class="ai-audience-panel">
+  <div class="ai-audience-copy"><span class="ai-sparkle">✧</span><div><h2>Describe your ideal audience</h2><p>Use everyday language. AI will suggest filters for you to review.</p><span class="ai-assisted-chip">AI ASSISTED</span></div></div>
+  <div class="ai-audience-input">
+    <textarea id="campaign-prompt" rows="2" placeholder="e.g. Digital team, AI campaign, target technology companies in the US and Europe…"></textarea>
+    <div class="ai-audience-actions"><button class="ai-suggest-button" id="parse-campaign-prompt" type="button">✧ Suggest filters</button><span id="ai-prompt-message" class="message" role="status"></span></div>
+    <small>Try: <button type="button" class="prompt-example" id="prompt-example">Technology in US &amp; UK</button> <span>· Claude only suggests filters; it never generates Salesforce queries.</span></small>
   </div>
 </section>
 
+<section class="search-criteria panel">
+  <header class="section-heading">
+    <div><div class="section-kicker">▽ SEARCH CRITERIA</div><h2>Build your target audience</h2></div>
+    <button class="text-button" id="reset-discovery-filters" type="button">Reset filters</button>
+  </header>
+  <div class="criteria-block">
+    <div class="criteria-title"><span>01</span><div><strong>Campaign context</strong><small>Set the team, campaign focus and engagement window.</small></div></div>
+    <div class="criteria-grid three">
+      <label>Sales team<input id="team" list="teams-list" placeholder="Any team"><datalist id="teams-list"></datalist></label>
+      <label>Campaign type<input id="campaign-type" list="campaign-types-list" placeholder="e.g. AI, Digital"><datalist id="campaign-types-list"></datalist></label>
+      <label>Engagement lookback<select id="lookback-days"><option value="30">Last 30 days</option><option value="60">Last 60 days</option><option value="90" selected>Last 90 days</option><option value="180">Last 180 days</option><option value="365">Last 365 days</option></select></label>
+    </div>
+  </div>
+  <div class="criteria-divider"></div>
+  <div class="criteria-block">
+    <div class="criteria-title"><span>02</span><div><strong>Market and industry</strong><small>Choose the geographies and industries you want to reach.</small></div></div>
+    <div class="criteria-grid three">
+      <label>Country<input id="country" list="countries-list" placeholder="All countries"><datalist id="countries-list"></datalist></label>
+      <label>Industry groups<input id="industry-group" list="industry-groups-list" placeholder="All industry groups"><datalist id="industry-groups-list"></datalist></label>
+      <label>Individual industries<input id="industry" list="industries-list" placeholder="All industries"><datalist id="industries-list"></datalist></label>
+    </div>
+    <details class="advanced-criteria">
+      <summary>More geography filters <span>State · Time zone · Account HQ region</span></summary>
+      <div class="criteria-grid three advanced-grid">
+        <label>State<input id="state" list="states-list" placeholder="All states"><datalist id="states-list"></datalist></label>
+        <label>Time zone<input id="time-zone" list="time-zones-list" placeholder="All time zones"><datalist id="time-zones-list"></datalist></label>
+        <label>Account HQ region<input id="hq-region" list="hq-regions-list" placeholder="All HQ regions"><datalist id="hq-regions-list"></datalist></label>
+      </div>
+    </details>
+  </div>
+  <footer class="criteria-footer"><span><i></i> Review your filters before querying Salesforce.</span><button class="primary-action" id="search-accounts" type="button"><span>⌕</span> Find accounts <b>→</b></button></footer>
+</section>
+
+<div id="discovery-message" class="workflow-message" role="status"></div>
+
+<section class="audience-metrics" id="audience-metrics">
+  <div class="audience-metric purple"><small>Accounts represented</small><strong id="audience-accounts">—</strong><span>Matching accounts</span><i>▦</i></div>
+  <div class="audience-metric blue"><small>Matching contacts</small><strong id="audience-contacts">—</strong><span>Contacts across matching accounts</span><i>♙</i></div>
+  <div class="audience-metric pink"><small>Engaged contacts</small><strong id="audience-engaged">—</strong><span>Across the full audience</span><i>⌁</i></div>
+  <div class="audience-metric green"><small>Not engaged</small><strong id="audience-not-engaged">—</strong><span>Across the full audience</span><i>♙</i></div>
+  <div class="audience-metric lavender"><small>Email activity</small><strong id="audience-email-activity">—</strong><span>Distinct contacts with email activity</span><i>✉</i></div>
+  <div class="audience-metric blue"><small>Call activity</small><strong id="audience-call-activity">—</strong><span>Distinct contacts with call activity</span><i>☎</i></div>
+  <div class="audience-metric pink"><small>Other tasks</small><strong id="audience-other-activity">—</strong><span>Distinct contacts with other tasks</span><i>✓</i></div>
+</section>
+
+<section class="panel account-selection-panel" id="account-selection-panel">
+  <header class="section-heading">
+    <div><div class="section-kicker">▦ STEP 02 · MATCHING ACCOUNTS</div><h2>Select the Accounts for your campaign</h2><p id="account-summary">Search your audience to load matching Salesforce accounts.</p></div>
+    <div class="selected-counter"><strong id="selected-account-count">0</strong><small>selected</small></div>
+  </header>
+  <div class="account-filter-bar">
+    <div class="filter-bar-heading"><strong>▽ Filter and sort Accounts</strong><span id="account-filter-summary">Use these filters to refine the account list.</span><button class="text-button" type="button" id="clear-account-filters">Clear filters</button></div>
+    <div class="criteria-grid account-filter-grid">
+      <label>Account name<input id="account-search" placeholder="Search account, industry, country, timezone or HQ region"></label>
+      <label>State<input id="state-list-filter" placeholder="All states"></label>
+      <label>Time zone<input id="time-zone-list-filter" placeholder="All time zones"></label>
+      <label>Account HQ region<input id="hq-region-list-filter" placeholder="All HQ regions"></label>
+      <label>Sort order<select id="account-sort-by"><option value="name">Account name</option><option value="industry">Industry</option><option value="country">Country</option><option value="state">State</option><option value="time_zone">Time zone</option><option value="hq_region">Account HQ region</option></select></label>
+      <label>Direction<select id="account-sort-order"><option value="ASC">Ascending</option><option value="DESC">Descending</option></select></label>
+    </div>
+  </div>
+  <div class="table-wrap workflow-table-wrap">
+    <table><thead><tr><th><input id="select-all-accounts" type="checkbox" aria-label="Select all accounts on this page"></th><th>Account name</th><th>Industry</th><th>Industry group</th><th>Country</th><th>State</th><th>Time zone</th><th>HQ region</th><th>Contacts</th></tr></thead>
+      <tbody id="account-rows"><tr><td colspan="9" class="empty">Click Find accounts to load your Salesforce audience.</td></tr></tbody>
+    </table>
+  </div>
+  <footer class="selection-footer"><span id="account-selection-note">Select the Accounts you want to include.</span><div><button class="soft-button" id="load-more-accounts" type="button" hidden>Load more accounts</button><button class="primary-action" id="load-contacts" type="button" disabled>Next: Review contacts <b>→</b></button></div></footer>
+</section>
+
+<section class="panel contact-stage-panel" id="contact-stage" hidden>
+  <header class="section-heading">
+    <div><div class="section-kicker">♙ STEP 03 · CONTACT SELECTION</div><h2>Review your contact audience</h2><p><strong id="contact-count">0 contacts</strong> · The first 10 non-engaged contacts are selected by default. Adjust your selection in the list below.</p></div>
+    <span class="manual-selection-badge">● Manual selection enabled</span>
+  </header>
+  <div class="eligibility-guide"><span>⌁</span><p><strong>Eligibility rules</strong> exclude Contacts with logged email, call or other task activity within the last <b id="eligibility-lookback">90</b> days. Calling also requires a Salesforce MobilePhone number and Do Not Call = false.</p></div>
+  <div class="eligibility-metrics">
+    <div class="eligibility-card selected"><small>Selected contacts</small><strong id="selected-count">0</strong><span>Ready for channel eligibility checks</span></div>
+    <div class="eligibility-card email"><small>Email eligible</small><strong id="email-eligible-count">—</strong><span id="email-eligible-caption">Run the email eligibility check below.</span></div>
+    <div class="eligibility-card calling"><small>Calling eligible</small><strong id="call-eligible-count">—</strong><span id="call-eligible-caption">Run the calling eligibility check below.</span></div>
+  </div>
+  <section class="contact-results-panel">
+    <header class="contact-results-header">
+      <div><div class="section-kicker">SALESFORCE RESULTS</div><h2>Contacts in selected Accounts</h2><p id="contact-results-summary">Select accounts to load matching contacts.</p></div>
+      <div class="contact-actions">
+        <button class="soft-button" id="change-accounts" type="button">← Change Accounts</button>
+        <button class="soft-button" id="check-email-eligibility" type="button">✉ Check email eligibility</button>
+        <button class="soft-button" id="check-call-eligibility" type="button">☎ Check calling eligibility</button>
+        <input id="contact-search" placeholder="Search contacts…" aria-label="Search contacts">
+        <button class="icon-action" id="refresh-contacts" type="button" title="Refresh contacts">↻</button>
+      </div>
+    </header>
+    <div class="contact-tabs" role="tablist">
+      <button class="active" type="button" data-contact-filter="all">All contacts</button>
+      <button type="button" data-contact-filter="not-engaged">Not engaged</button>
+      <button type="button" data-contact-filter="email">Email activity</button>
+      <button type="button" data-contact-filter="call">Call activity</button>
+      <button type="button" data-contact-filter="tasks">Other tasks</button>
+      <button type="button" data-contact-filter="email-eligible">Email eligible</button>
+      <button type="button" data-contact-filter="call-eligible">Call eligible</button>
+    </div>
+    <div class="contact-list-meta"><span id="contact-eligibility-summary">Excluded from email in loaded contacts: — · Excluded from calling in loaded contacts: —</span><span>Activity window: <b id="contact-activity-window">90 days</b></span></div>
+    <div class="table-wrap workflow-table-wrap">
+      <table><thead><tr><th><input type="checkbox" id="select-all-contacts" aria-label="Select all contacts on this page"></th><th>Contact</th><th>Account</th><th>Email</th><th>Mobile phone</th><th>Engagement</th><th>Email / Call</th></tr></thead>
+      <tbody id="contact-rows"><tr><td colspan="7" class="empty">Select accounts and load contacts.</td></tr></tbody></table>
+    </div>
+    <footer class="selection-footer"><span id="contact-selection-summary">0 contacts selected · Maximum 50 per campaign</span><button class="soft-button" id="load-more-contacts" type="button" hidden>Load more contacts</button></footer>
+  </section>
+
+  <section class="save-campaign-panel">
+    <header class="section-heading">
+      <div><div class="section-kicker">▤ STEP 04 · SAVE CAMPAIGN</div><h2>Save your campaign</h2><p>Each personalised email batch is limited to 50 eligible contacts.</p></div>
+      <span class="batch-count" id="batch-count">0 / 50</span>
+    </header>
+    <div class="campaign-channel-switch">
+      <label><input type="radio" name="campaign-channel" value="EMAIL" checked><span>✉ Email campaign</span></label>
+      <label><input type="radio" name="campaign-channel" value="CALL"><span>☎ Calling campaign</span></label>
+      <input type="hidden" id="campaign-channel" value="EMAIL">
+    </div>
+    <div class="campaign-metadata-grid">
+      <label class="span-2">Campaign name *<input id="campaign-name" placeholder="e.g. Testing purpose" maxlength="255"><small>This exact name will appear in Salesforce. No internal prefix is added.</small></label>
+      <label>Type<select id="sf-campaign-type"><option value="">Loading Salesforce options…</option></select></label>
+      <label>Status<select id="sf-campaign-status"><option value="">Loading Salesforce options…</option></select></label>
+      <label class="active-campaign-field"><input id="sf-campaign-active" type="checkbox" checked><span><strong>Active</strong><small>Campaign is active in Salesforce</small></span></label>
+      <label>Campaign owner<input id="sf-campaign-owner" readonly value="{{ user.username or user.display_name or user.salesforce_user_id }}"><small>Assigned to the logged-in Salesforce user</small></label>
+      <label>Start date<input id="sf-campaign-start-date" type="date"></label>
+      <label>End date<input id="sf-campaign-end-date" type="date"></label>
+      <label>Parent campaign<select id="sf-parent-campaign"><option value="">No parent campaign</option></select></label>
+      <label>Campaign currency<select id="sf-campaign-currency"><option value="">Use Salesforce default currency</option></select></label>
+      <label>Budgeted cost<input id="sf-budgeted-cost" type="number" min="0" step="0.01" placeholder="0.00"></label>
+      <label>Actual cost<input id="sf-actual-cost" type="number" min="0" step="0.01" placeholder="0.00"></label>
+      <label>Expected response (%)<input id="sf-expected-response" type="number" min="0" max="100" step="0.01"></label>
+      <label>Expected revenue<input id="sf-expected-revenue" type="number" min="0" step="0.01"></label>
+      <label>Number sent<input id="sf-number-sent" type="number" min="0" step="1"></label>
+      <label class="span-3">Description<textarea id="sf-campaign-description" rows="3" placeholder="Describe the purpose and audience of this campaign…"></textarea></label>
+      <label>Engagement lookback<input id="lookback-display" readonly value="90 days"></label>
+    </div>
+    <div class="save-campaign-footer"><span id="campaign-message" class="message" role="status"></span><button class="primary-action" id="create-campaign" type="button" disabled>Save campaign <b>→</b></button></div>
+  </section>
+</section>
+
+<section class="recent-campaigns-strip" id="campaigns">
+  <div><div class="section-kicker">YOUR WORK</div><h2>Recent campaigns</h2><p>Continue to your saved email or calling campaigns.</p></div>
+  <div><a class="soft-button" href="/campaigns">Email campaigns</a><a class="soft-button" href="/calling-campaigns">Calling campaigns</a><button class="soft-button" id="refresh-campaigns" type="button">↻ Refresh recent campaigns</button></div>
+  <div id="saved-campaigns" class="recent-campaign-preview"></div>
+</section>
+
+<section class="integrations-strip" id="integrations">
+  <div><div class="section-kicker">CONNECTED SERVICES</div><h2>Connected services</h2></div>
+  <div class="integration-grid compact">
+    <div class="integration-card"><span class="integration-symbol sf">S</span><div><strong>Salesforce</strong><small>OAuth + per-user REST API</small></div></div>
+    <div class="integration-card"><span class="integration-symbol outlook">O</span><div><strong>Outlook</strong><small id="outlook-status-text">Power Automate sender</small></div><button class="mini-check" id="check-outlook" type="button">Check</button></div>
+    <div class="integration-card"><span class="integration-symbol reply">R</span><div><strong>Reply.io</strong><small id="reply-status-text">API activity sync</small></div><button class="mini-check" id="check-reply" type="button">Check</button></div>
+    <div class="integration-card"><span class="integration-symbol orum">↗</span><div><strong>Orum</strong><small>CSV handoff + signed webhook</small></div></div>
+    <div class="integration-card"><span class="integration-symbol claude">✳</span><div><strong>Claude</strong><small>Natural-language filters</small></div></div>
+  </div>
+  <div class="reply-sync-inline"><label>Reply activity from<input type="date" id="reply-since"></label><label>To<input type="date" id="reply-until"></label><button class="soft-button" id="sync-reply" type="button">Sync Reply activities to Salesforce</button><span id="reply-sync-message" class="message" role="status"></span></div>
+</section>
 {% endif %}
 {% endblock %}
