@@ -3,7 +3,12 @@ from datetime import datetime, timedelta, timezone
 from app.config import settings
 from app.salesforce import SalesforceClient, soql_in, valid_field
 
-EMAIL_RE = re.compile(r"^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+def is_valid_email(value: str) -> bool:
+    candidate = (value or "").strip()
+    if not candidate or any(ch.isspace() for ch in candidate) or candidate.count("@") != 1:
+        return False
+    local, domain = candidate.rsplit("@", 1)
+    return bool(local and "." in domain and not domain.startswith(".") and not domain.endswith("."))
 
 async def validate_contacts(sf: SalesforceClient, contact_ids: list[str], channel: str, lookback_days: int | None = None) -> tuple[list[dict], list[dict]]:
     channel = channel.upper()
@@ -47,7 +52,7 @@ async def validate_contacts(sf: SalesforceClient, contact_ids: list[str], channe
         emails = await sf.query_all(f"SELECT Id, RelationId, MessageDate FROM EmailMessage WHERE RelationId IN {literal_ids} AND MessageDate >= {cutoff}", 5000)
         engaged_ids.update(str(row["RelationId"]) for row in emails if row.get("RelationId"))
     except RuntimeError:
-        # EmailMessage may be unavailable to a profile; Tasks still remain mandatory.
+        # EmailMessage may be unavailable to a profile; Task activity is still checked.
         pass
 
     eligible, excluded = [], []
@@ -60,7 +65,7 @@ async def validate_contacts(sf: SalesforceClient, contact_ids: list[str], channe
         mobile = str(row.get(names["mobile"]) or "").strip()
         reasons = []
         if channel == "EMAIL":
-            if not EMAIL_RE.fullmatch(email):
+            if not is_valid_email(email):
                 reasons.append("Missing or invalid email address.")
             if row.get(names["optout"]) is not False:
                 reasons.append("Email opt-out is true or could not be verified.")
