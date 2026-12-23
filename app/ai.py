@@ -8,7 +8,7 @@ Extract sales campaign filters from the user's plain-language request.
 Return JSON only with exactly these keys:
 team (string), campaignType (string), countries (array of strings),
 states (array of strings), timeZones (array of strings),
-hqRegions (array of strings), industries (array of strings), lookbackDays (integer).
+hqRegions (array of strings), industries (array of strings), industryGroups (array of strings), lookbackDays (integer).
 Use empty strings and empty arrays for unspecified values. Default lookbackDays to 90.
 Do not generate SOQL, SQL, code, or explanations. Never invent field values.
 """
@@ -68,5 +68,6 @@ async def parse_campaign_prompt(prompt: str) -> dict:
         "timeZones": _strings(parsed.get("timeZones", []), "timeZones"),
         "hqRegions": _strings(parsed.get("hqRegions", []), "hqRegions"),
         "industries": _strings(parsed.get("industries", []), "industries"),
+        "industryGroups": _strings(parsed.get("industryGroups", []), "industryGroups"),
         "lookbackDays": lookback,
     }
