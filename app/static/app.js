@@ -497,8 +497,9 @@ async function loadAccounts(next = false) {
   button.textContent = next ? "Loading…" : "Searching…";
   setMessage("discovery-message", "");
   try {
-    const values = next ? {next_records_url: accountCursor || "", metrics_job_id: accountMetricsJobId || ""} :
-      {...accountFilters(), sort_by: "name", sort_order: "ASC", lookback_days: String(Number(byId("lookback-days")?.value || 90))};
+    const values = next
+      ? {...accountFilters(), next_records_url: accountCursor || "", metrics_job_id: accountMetricsJobId || "", sort_by: "name", sort_order: "ASC", lookback_days: String(Number(byId("lookback-days")?.value || 90))}
+      : {...accountFilters(), sort_by: "name", sort_order: "ASC", lookback_days: String(Number(byId("lookback-days")?.value || 90))};
     const params = new URLSearchParams(values);
     const data = await jsonFetch("/api/accounts/overview?" + params.toString());
     if (!next) {
