@@ -33,7 +33,7 @@ async def calculate_engagement(
     # Match the source application: TaskSubtype is the supported activity type;
     # CreatedDate is the lookback filter and ActivityDate is the preferred display date.
     tasks = await client.query_all(
-        "SELECT Id, WhoId, TaskSubtype, ActivityDate, CreatedDate "
+        "SELECT Id, WhoId, TaskSubtype, Subject, ActivityDate, CreatedDate "
         "FROM Task WHERE WhoId IN " + ids +
         " AND CreatedDate >= " + since +
         " ORDER BY CreatedDate DESC LIMIT 10000",
@@ -51,6 +51,11 @@ async def calculate_engagement(
         contact_id = str(task.get("WhoId") or "")
         item = result.get(contact_id)
         if not item:
+            continue
+        # Campaign Manager's own Outlook send Tasks are not external engagement:
+        # they must not suppress the next scheduled follow-up in the same cadence.
+        subject = str(task.get("Subject") or "")
+        if subject.startswith("[CM-OUTLOOK:"):
             continue
         task_date = task.get("ActivityDate") or task.get("CreatedDate")
         subtype = str(task.get("TaskSubtype") or "").lower()
