@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-sonnet-4-5"
     email_daily_limit: int = 50
+    worker_poll_seconds: int = 20
+    cadence_lease_seconds: int = 900
+    cadence_recovery_seconds: int = 900
+    auto_migrate_enabled: bool = True
     log_level: str = "INFO"
 
     @property
