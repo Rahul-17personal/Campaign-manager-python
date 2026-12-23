@@ -61,13 +61,417 @@ byId("prompt-example")?.addEventListener("click",()=>{if(byId("campaign-prompt")
 byId("reset-discovery-filters")?.addEventListener("click",()=>{["team","campaign-type","country","industry-group","industry","state","time-zone","hq-region"].forEach(id=>{if(byId(id))byId(id).value="";});if(byId("lookback-days"))byId("lookback-days").value="90";loadFilterOptions();});
 byId("select-all-accounts")?.addEventListener("change",event=>{const checked=event.target.checked;document.querySelectorAll("#account-rows tr[data-account-id]:not([hidden])").forEach(row=>{const box=row.querySelector('input[type="checkbox"]');if(box)box.checked=checked;if(checked)selectedAccountIds.add(row.dataset.accountId);else selectedAccountIds.delete(row.dataset.accountId);});accountSummary();});
 byId("parse-campaign-prompt")?.addEventListener("click",async()=>{const button=byId("parse-campaign-prompt"),prompt=byId("campaign-prompt")?.value.trim();if(!prompt)return setMessage("ai-prompt-message","Describe the audience first.",true);button.disabled=true;button.textContent="Generating…";try{const f=await jsonFetch("/api/campaigns/parse",{method:"POST",body:JSON.stringify({prompt})});const map={industry:(f.industries||[]).join(", "),"industry-group":(f.industryGroups||[]).join(", "),team:f.team||"","campaign-type":f.campaignType||"",country:(f.countries||[]).join(", "),state:(f.states||[]).join(", "),"time-zone":(f.timeZones||[]).join(", "),"hq-region":(f.hqRegions||[]).join(", ")};for(const [id,value] of Object.entries(map))if(byId(id))byId(id).value=value;lookbackDays=Number(f.lookbackDays||90);if(byId("lookback-days"))byId("lookback-days").value=lookbackDays;setMessage("ai-prompt-message","Filters generated. Review them, then search Salesforce accounts.");await loadFilterOptions();}catch(error){setMessage("ai-prompt-message",error.message,true);}finally{button.disabled=false;button.textContent="Generate filters";}});
-function updateSelectionCounts(){if(byId("contact-count"))byId("contact-count").textContent=contactTotal+" contacts";if(byId("selected-count"))byId("selected-count").textContent=selectedContactIds.size+" selected";if(byId("excluded-count"))byId("excluded-count").textContent=document.querySelectorAll("#contact-rows tr[data-engaged=true]").length+" engaged on this page";if(byId("create-campaign"))byId("create-campaign").disabled=selectedContactIds.size===0||selectedContactIds.size>50||!byId("campaign-name").value.trim();document.querySelectorAll("#contact-rows input[type=checkbox]").forEach(box=>{if(!box.checked)box.disabled=selectedContactIds.size>=50;});}
-function renderContact(contact){const tr=document.createElement("tr");tr.dataset.engaged=String(Boolean(contact.engaged));tr.dataset.contactId=contact.id;tr.dataset.emailOptOut=String(contact.email_opt_out);tr.dataset.dnc=String(contact.do_not_call);const select=document.createElement("td"),box=document.createElement("input");box.type="checkbox";box.checked=selectedContactIds.has(contact.id);box.disabled=selectedContactIds.size>=50&&!box.checked;box.addEventListener("change",()=>{if(box.checked)selectedContactIds.add(contact.id);else selectedContactIds.delete(contact.id);updateSelectionCounts();});select.appendChild(box);tr.appendChild(select);const name=document.createElement("td");name.textContent=contact.name||"Unnamed contact";tr.appendChild(name);for(const value of [contact.account_name,contact.email,contact.mobile_phone]){const td=document.createElement("td");td.textContent=value||"—";tr.appendChild(td);}const engagement=document.createElement("td"),tag=document.createElement("span");tag.className=contact.engaged?"tag tag-warning":"tag";tag.textContent=contact.engaged?"Recent activity":"No recent activity";engagement.appendChild(tag);tr.appendChild(engagement);const flags=document.createElement("td");flags.textContent=byId("campaign-channel").value==="EMAIL"?(contact.email_opt_out===false?"Email allowed":contact.email_opt_out===true?"Opted out":"Opt-out unknown"):(contact.do_not_call===false?"Calling allowed":contact.do_not_call===true?"Do Not Call":"DNC unknown");tr.appendChild(flags);return tr;}
-async function loadContacts(next=false){const stage=byId("contact-stage"),rows=byId("contact-rows");if(!stage)return;if(!next){rows.innerHTML="";selectedContactIds.clear();contactCursor=null;contactTotal=0;autoSelectedInitialContacts=false;stage.hidden=false;setMessage("campaign-message","");}const params=new URLSearchParams();params.set("lookback_days",String(Number(byId("lookback-days")?.value||90)));if(next)params.set("next_records_url",contactCursor||"");else{params.set("account_ids",[...selectedAccountIds].join(","));params.set("limit","100");}try{const data=await jsonFetch("/api/contacts/search?"+params);if(!next)contactTotal=data.total_size||0;const contacts=data.records||[];if(!autoSelectedInitialContacts){for(const item of contacts.filter(x=>!x.engaged).slice(0,10))selectedContactIds.add(item.id);autoSelectedInitialContacts=true;}for(const contact of contacts)rows.appendChild(renderContact(contact));if(!rows.children.length)rows.innerHTML='<tr><td colspan="7" class="empty">No contacts matched the selected accounts.</td></tr>';contactCursor=data.next_records_url||null;byId("load-more-contacts").hidden=!contactCursor;updateSelectionCounts();}catch(error){setMessage("campaign-message",error.message,true);}}
-byId("load-contacts")?.addEventListener("click",()=>loadContacts(false));byId("load-more-contacts")?.addEventListener("click",()=>loadContacts(true));byId("campaign-name")?.addEventListener("input",updateSelectionCounts);
-byId("campaign-channel")?.addEventListener("change",()=>document.querySelectorAll("#contact-rows tr[data-contact-id]").forEach(tr=>{const cell=tr.lastElementChild,e=tr.dataset.emailOptOut,d=tr.dataset.dnc;if(cell)cell.textContent=byId("campaign-channel").value==="EMAIL"?(e==="false"?"Email allowed":e==="true"?"Opted out":"Opt-out unknown"):(d==="false"?"Calling allowed":d==="true"?"Do Not Call":"DNC unknown");}));
-async function createCampaign(){const button=byId("create-campaign");button.disabled=true;button.textContent="Validating…";try{const data=await jsonFetch("/api/campaigns",{method:"POST",body:JSON.stringify({name:byId("campaign-name").value.trim(),channel:byId("campaign-channel").value,contact_ids:[...selectedContactIds],filters:accountFilters(),lookback_days:Number(byId("lookback-days")?.value||90)})});activeCampaignId=data.id;setMessage("campaign-message","Campaign created with "+data.contacts+" contacts. Campaign ID: "+data.id);if(data.channel==="EMAIL"){byId("send-panel").hidden=false;await checkOutlook();}else{byId("send-panel").hidden=true;const sync=await jsonFetch("/api/campaigns/"+encodeURIComponent(data.id)+"/sync-salesforce",{method:"POST"});setMessage("campaign-message","Calling campaign saved and Salesforce sync is "+sync.sync_status+". Download the Orum CSV from Saved campaigns.");}await loadSavedCampaigns();byId("campaigns").scrollIntoView({behavior:"smooth",block:"start"});}catch(error){setMessage("campaign-message",error.message,true);}finally{button.textContent="Create campaign";updateSelectionCounts();}}
-byId("create-campaign")?.addEventListener("click",createCampaign);
+
+let loadedContacts = [];
+let contactFilter = "all";
+let eligibilityResults = {EMAIL: null, CALL: null};
+let campaignMetadata = null;
+
+function currentChannel() {
+  return byId("campaign-channel")?.value || "EMAIL";
+}
+
+function selectedContactList() {
+  return [...selectedContactIds];
+}
+
+function contactIsEmailEligible(contact) {
+  const email = String(contact.email || "").trim();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    && contact.email_opt_out === false
+    && !contact.engaged;
+}
+
+function contactIsCallEligible(contact) {
+  return Boolean(String(contact.mobile_phone || "").trim())
+    && contact.do_not_call === false
+    && !contact.engaged;
+}
+
+function updateAudienceMetrics() {
+  if (byId("audience-accounts")) byId("audience-accounts").textContent = accountTotal ? accountTotal.toLocaleString() : (loadedAccountRows.length ? loadedAccountRows.length.toLocaleString() : "—");
+  if (byId("audience-contacts")) byId("audience-contacts").textContent = contactTotal ? contactTotal.toLocaleString() : (loadedContacts.length ? loadedContacts.length.toLocaleString() : "—");
+  if (!loadedContacts.length) return;
+  const engaged = loadedContacts.filter((item) => item.engaged).length;
+  if (byId("audience-engaged")) byId("audience-engaged").textContent = engaged.toLocaleString();
+  if (byId("audience-not-engaged")) byId("audience-not-engaged").textContent = (loadedContacts.length - engaged).toLocaleString();
+  if (byId("audience-email-activity")) byId("audience-email-activity").textContent = loadedContacts.filter((item) => item.email_engaged).length.toLocaleString();
+  if (byId("audience-call-activity")) byId("audience-call-activity").textContent = loadedContacts.filter((item) => item.call_engaged).length.toLocaleString();
+  if (byId("audience-other-activity")) byId("audience-other-activity").textContent = loadedContacts.filter((item) => item.task_engaged).length.toLocaleString();
+}
+
+function updateSelectionCounts() {
+  const count = selectedContactIds.size;
+  const total = contactTotal || loadedContacts.length;
+  if (byId("contact-count")) byId("contact-count").textContent = total.toLocaleString() + " contacts";
+  if (byId("selected-count")) byId("selected-count").textContent = count + " selected";
+  if (byId("contact-selection-summary")) byId("contact-selection-summary").textContent = count + " contacts selected · Maximum 50 per campaign";
+  if (byId("batch-count")) byId("batch-count").textContent = count + " / 50";
+  if (byId("contact-results-summary")) byId("contact-results-summary").textContent = loadedContacts.length.toLocaleString() + " loaded of " + total.toLocaleString() + " matching contacts";
+  if (byId("contact-activity-window")) byId("contact-activity-window").textContent = (Number(byId("lookback-days")?.value || 90)) + " days";
+  if (byId("eligibility-lookback")) byId("eligibility-lookback").textContent = String(Number(byId("lookback-days")?.value || 90));
+  if (byId("create-campaign")) byId("create-campaign").disabled = count === 0 || count > 50 || !byId("campaign-name")?.value.trim();
+  if (byId("load-contacts")) byId("load-contacts").disabled = selectedAccountIds.size === 0;
+  document.querySelectorAll("#contact-rows input[type=checkbox]").forEach((box) => {
+    if (!box.checked) box.disabled = count >= 50;
+  });
+  const email = eligibilityResults.EMAIL;
+  const call = eligibilityResults.CALL;
+  if (byId("email-eligible-count")) byId("email-eligible-count").textContent = email ? String(email.eligible_count) : "—";
+  if (byId("call-eligible-count")) byId("call-eligible-count").textContent = call ? String(call.eligible_count) : "—";
+  if (byId("email-eligible-caption")) byId("email-eligible-caption").textContent = email ? (email.excluded_count + " excluded") : "Run the email eligibility check below.";
+  if (byId("call-eligible-caption")) byId("call-eligible-caption").textContent = call ? (call.excluded_count + " excluded") : "Run the calling eligibility check below.";
+  if (byId("contact-eligibility-summary")) byId("contact-eligibility-summary").textContent =
+    "Email excluded: " + (email ? email.excluded_count : "not checked") + " · Calling excluded: " + (call ? call.excluded_count : "not checked");
+}
+
+function contactMatchesFilter(contact) {
+  const query = (byId("contact-search")?.value || "").trim().toLowerCase();
+  if (query && ![contact.name, contact.email, contact.account_name, contact.title].some((value) => String(value || "").toLowerCase().includes(query))) return false;
+  if (contactFilter === "not-engaged") return !contact.engaged;
+  if (contactFilter === "email") return Boolean(contact.email_engaged);
+  if (contactFilter === "call") return Boolean(contact.call_engaged);
+  if (contactFilter === "tasks") return Boolean(contact.task_engaged);
+  if (contactFilter === "email-eligible") return contactIsEmailEligible(contact);
+  if (contactFilter === "call-eligible") return contactIsCallEligible(contact);
+  return true;
+}
+
+function renderContact(contact) {
+  const tr = document.createElement("tr");
+  tr.dataset.engaged = String(Boolean(contact.engaged));
+  tr.dataset.contactId = contact.id;
+  tr.dataset.emailOptOut = String(contact.email_opt_out);
+  tr.dataset.dnc = String(contact.do_not_call);
+  tr.dataset.emailEngaged = String(Boolean(contact.email_engaged));
+  tr.dataset.callEngaged = String(Boolean(contact.call_engaged));
+  tr.dataset.taskEngaged = String(Boolean(contact.task_engaged));
+
+  const selectCell = document.createElement("td");
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = selectedContactIds.has(contact.id);
+  box.disabled = selectedContactIds.size >= 50 && !box.checked;
+  box.setAttribute("aria-label", "Select " + (contact.name || "contact"));
+  box.addEventListener("change", () => {
+    if (box.checked) selectedContactIds.add(contact.id);
+    else selectedContactIds.delete(contact.id);
+    eligibilityResults = {EMAIL: null, CALL: null};
+    updateSelectionCounts();
+  });
+  selectCell.appendChild(box);
+  tr.appendChild(selectCell);
+
+  const contactCell = document.createElement("td");
+  const name = document.createElement("strong");
+  name.textContent = contact.name || "Unnamed contact";
+  const title = document.createElement("small");
+  title.className = "contact-secondary";
+  title.textContent = contact.title || "Salesforce Contact";
+  contactCell.append(name, title);
+  tr.appendChild(contactCell);
+
+  for (const value of [contact.account_name, contact.email, contact.mobile_phone]) {
+    const td = document.createElement("td");
+    td.textContent = value || "—";
+    tr.appendChild(td);
+  }
+
+  const activityCell = document.createElement("td");
+  const activityTags = [];
+  if (contact.email_engaged) activityTags.push("Email");
+  if (contact.call_engaged) activityTags.push("Call");
+  if (contact.task_engaged) activityTags.push("Task");
+  activityCell.textContent = activityTags.length ? activityTags.join(" · ") : "No recent activity";
+  activityCell.className = contact.engaged ? "contact-activity engaged" : "contact-activity clear";
+  tr.appendChild(activityCell);
+
+  const eligibilityCell = document.createElement("td");
+  const emailFlag = contact.email_opt_out === false ? "Email ✓" : contact.email_opt_out === true ? "Email opt-out" : "Email unknown";
+  const callFlag = contact.do_not_call === false && contact.mobile_phone ? "Call ✓" : contact.do_not_call === true ? "Do Not Call" : "Call unavailable";
+  eligibilityCell.textContent = emailFlag + " · " + callFlag;
+  tr.appendChild(eligibilityCell);
+  return tr;
+}
+
+function renderContactRows() {
+  const rows = byId("contact-rows");
+  if (!rows) return;
+  rows.replaceChildren();
+  const visible = loadedContacts.filter(contactMatchesFilter);
+  for (const contact of visible) rows.appendChild(renderContact(contact));
+  if (!visible.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 7;
+    cell.className = "empty";
+    cell.textContent = loadedContacts.length ? "No contacts match this tab or search." : "No contacts were returned for the selected Accounts.";
+    row.appendChild(cell);
+    rows.appendChild(row);
+  }
+  if (byId("select-all-contacts")) byId("select-all-contacts").checked = visible.length > 0 && visible.every((item) => selectedContactIds.has(item.id));
+}
+
+function setContactFilter(filter) {
+  contactFilter = filter;
+  document.querySelectorAll("[data-contact-filter]").forEach((button) => button.classList.toggle("active", button.dataset.contactFilter === filter));
+  renderContactRows();
+  updateSelectionCounts();
+}
+
+async function loadContacts(next = false) {
+  const stage = byId("contact-stage");
+  const rows = byId("contact-rows");
+  if (!stage || !rows) return;
+  if (!next) {
+    rows.replaceChildren();
+    loadedContacts = [];
+    selectedContactIds.clear();
+    contactCursor = null;
+    contactTotal = 0;
+    autoSelectedInitialContacts = false;
+    eligibilityResults = {EMAIL: null, CALL: null};
+    stage.hidden = false;
+    setContactFilter("all");
+    stage.scrollIntoView({behavior: "smooth", block: "start"});
+  }
+  if (!selectedAccountIds.size) {
+    setMessage("campaign-message", "Select at least one Account before loading Contacts.", true);
+    return;
+  }
+  const params = new URLSearchParams();
+  params.set("lookback_days", String(Number(byId("lookback-days")?.value || 90)));
+  params.set("limit", "100");
+  if (next) params.set("next_records_url", contactCursor || "");
+  else params.set("account_ids", [...selectedAccountIds].join(","));
+  try {
+    const data = await jsonFetch("/api/contacts/search?" + params);
+    if (!next) contactTotal = data.total_size || 0;
+    const pageContacts = data.records || [];
+    const byIdMap = new Map(loadedContacts.map((item) => [item.id, item]));
+    for (const item of pageContacts) byIdMap.set(item.id, item);
+    loadedContacts = [...byIdMap.values()];
+    if (!autoSelectedInitialContacts) {
+      for (const item of pageContacts.filter((contact) => !contact.engaged && contactIsEmailEligible(contact)).slice(0, 10)) selectedContactIds.add(item.id);
+      autoSelectedInitialContacts = true;
+    }
+    contactCursor = data.next_records_url || null;
+    if (byId("load-more-contacts")) byId("load-more-contacts").hidden = !contactCursor;
+    renderContactRows();
+    updateSelectionCounts();
+    updateAudienceMetrics();
+    if (byId("step-contacts")) byId("step-contacts").classList.add("active");
+    setMessage("campaign-message", "");
+  } catch (error) {
+    setMessage("campaign-message", error.message, true);
+  }
+}
+
+async function checkSelectedEligibility(channel) {
+  if (!selectedContactIds.size) {
+    setMessage("campaign-message", "Select at least one contact first.", true);
+    return;
+  }
+  const button = byId(channel === "EMAIL" ? "check-email-eligibility" : "check-call-eligibility");
+  const original = button?.textContent;
+  if (button) { button.disabled = true; button.textContent = "Checking…"; }
+  try {
+    const result = await jsonFetch("/api/contacts/eligibility", {
+      method: "POST",
+      body: JSON.stringify({contact_ids: selectedContactList(), channel, lookback_days: Number(byId("lookback-days")?.value || 90)})
+    });
+    eligibilityResults[channel] = result;
+    updateSelectionCounts();
+    if (result.excluded?.length) {
+      const reasons = result.excluded.slice(0, 5).map((item) => (item.name || item.id) + ": " + (item.reasons || []).join(", ")).join(" | ");
+      setMessage("campaign-message", result.eligible_count + " eligible · " + result.excluded_count + " excluded. " + reasons, result.eligible_count === 0);
+    } else {
+      setMessage("campaign-message", "All " + result.eligible_count + " selected contacts passed " + channel.toLowerCase() + " eligibility.");
+    }
+  } catch (error) {
+    setMessage("campaign-message", error.message, true);
+  } finally {
+    if (button) { button.disabled = false; button.textContent = original; }
+  }
+}
+
+function setCampaignChannel(channel) {
+  if (byId("campaign-channel")) byId("campaign-channel").value = channel;
+  document.querySelectorAll('input[name="campaign-channel"]').forEach((input) => { input.checked = input.value === channel; });
+  eligibilityResults = {EMAIL: null, CALL: null};
+  renderContactRows();
+  updateSelectionCounts();
+}
+
+document.querySelectorAll('input[name="campaign-channel"]').forEach((input) => input.addEventListener("change", () => setCampaignChannel(input.value)));
+byId("load-contacts")?.addEventListener("click", () => loadContacts(false));
+byId("load-more-contacts")?.addEventListener("click", () => loadContacts(true));
+byId("campaign-name")?.addEventListener("input", updateSelectionCounts);
+byId("lookback-days")?.addEventListener("change", () => {
+  if (byId("lookback-display")) byId("lookback-display").value = byId("lookback-days").value + " days";
+  eligibilityResults = {EMAIL: null, CALL: null};
+});
+byId("contact-search")?.addEventListener("input", renderContactRows);
+document.querySelectorAll("[data-contact-filter]").forEach((button) => button.addEventListener("click", () => setContactFilter(button.dataset.contactFilter)));
+byId("check-email-eligibility")?.addEventListener("click", () => checkSelectedEligibility("EMAIL"));
+byId("check-call-eligibility")?.addEventListener("click", () => checkSelectedEligibility("CALL"));
+byId("change-accounts")?.addEventListener("click", () => {
+  if (byId("contact-stage")) byId("contact-stage").hidden = true;
+  if (byId("account-selection-panel")) byId("account-selection-panel").scrollIntoView({behavior: "smooth", block: "start"});
+});
+byId("refresh-contacts")?.addEventListener("click", () => loadContacts(false));
+byId("select-all-contacts")?.addEventListener("change", (event) => {
+  const visible = loadedContacts.filter(contactMatchesFilter);
+  for (const contact of visible) {
+    if (event.target.checked && selectedContactIds.size < 50) selectedContactIds.add(contact.id);
+    else if (!event.target.checked) selectedContactIds.delete(contact.id);
+  }
+  eligibilityResults = {EMAIL: null, CALL: null};
+  renderContactRows();
+  updateSelectionCounts();
+});
+
+function populateSelect(selectId, field, fallbackLabel) {
+  const select = byId(selectId);
+  if (!select) return;
+  select.replaceChildren();
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = fallbackLabel;
+  select.appendChild(placeholder);
+  const entries = field?.picklist_values || [];
+  for (const item of entries) {
+    const option = document.createElement("option");
+    option.value = item.value;
+    option.textContent = item.label || item.value;
+    select.appendChild(option);
+  }
+  select.disabled = !field?.available || entries.length === 0;
+  if (!select.disabled && entries.length) {
+    const preferred = entries.find((item) => ["planned", "in progress", "email", "call"].includes(String(item.value).toLowerCase()));
+    select.value = (preferred || entries[0]).value;
+  }
+  const label = select.closest("label");
+  if (label && field && !field.available) label.classList.add("field-unavailable");
+}
+
+async function loadCampaignMetadata() {
+  const button = byId("create-campaign");
+  if (!button) return;
+  try {
+    campaignMetadata = await jsonFetch("/api/campaigns/metadata");
+    const fields = campaignMetadata.fields || {};
+    populateSelect("sf-campaign-type", fields.Type, "Select campaign type");
+    populateSelect("sf-campaign-status", fields.Status, "Select campaign status");
+    populateSelect("sf-parent-campaign", {available: fields.ParentId?.available, picklist_values: (campaignMetadata.parent_campaigns || []).map((item) => ({label: item.name, value: item.id}))}, "No parent campaign");
+    populateSelect("sf-campaign-currency", fields.CurrencyIsoCode, "Use Salesforce default currency");
+    populateSelect("sf-campaign-member-record-type", fields.CampaignMemberRecordTypeId, "Default member type");
+    if (!fields.ParentId?.available) {
+      const parentSelect = byId("sf-parent-campaign");
+      if (parentSelect) parentSelect.disabled = true;
+    } else {
+      const parentSelect = byId("sf-parent-campaign");
+      if (parentSelect) {
+        parentSelect.replaceChildren(new Option("No parent campaign", ""));
+        for (const item of campaignMetadata.parent_campaigns || []) parentSelect.add(new Option(item.name, item.id));
+      }
+    }
+    const active = byId("sf-campaign-active");
+    if (active) active.disabled = !fields.IsActive?.available;
+    if (byId("sf-campaign-owner")) byId("sf-campaign-owner").value = campaignMetadata.campaign_owner || byId("sf-campaign-owner").value;
+    setMessage("campaign-message", "");
+  } catch (error) {
+    setMessage("campaign-message", "Salesforce Campaign fields could not be loaded: " + error.message, true);
+  }
+}
+
+function buildSalesforceFields() {
+  const fields = campaignMetadata?.fields || {};
+  const values = {
+    Type: byId("sf-campaign-type")?.value,
+    Status: byId("sf-campaign-status")?.value,
+    IsActive: byId("sf-campaign-active")?.checked,
+    StartDate: byId("sf-campaign-start-date")?.value,
+    EndDate: byId("sf-campaign-end-date")?.value,
+    Description: byId("sf-campaign-description")?.value.trim(),
+    ParentId: byId("sf-parent-campaign")?.value,
+    CampaignMemberRecordTypeId: byId("sf-campaign-member-record-type")?.value,
+    CurrencyIsoCode: byId("sf-campaign-currency")?.value,
+    BudgetedCost: byId("sf-budgeted-cost")?.value,
+    ActualCost: byId("sf-actual-cost")?.value,
+    ExpectedResponse: byId("sf-expected-response")?.value,
+    ExpectedRevenue: byId("sf-expected-revenue")?.value,
+    NumberSent: byId("sf-number-sent")?.value
+  };
+  const result = {};
+  for (const [key, value] of Object.entries(values)) {
+    if (!fields[key]?.available || value === undefined || value === null || value === "") continue;
+    if (["BudgetedCost", "ActualCost", "ExpectedResponse", "ExpectedRevenue", "NumberSent"].includes(key)) {
+      const numeric = Number(value);
+      if (Number.isFinite(numeric)) result[key] = numeric;
+    } else result[key] = value;
+  }
+  return result;
+}
+
+function updateAudienceMetrics() {
+  if (byId("audience-accounts")) byId("audience-accounts").textContent = accountTotal ? accountTotal.toLocaleString() : (loadedAccountRows.length ? loadedAccountRows.length.toLocaleString() : "—");
+  if (byId("audience-contacts")) byId("audience-contacts").textContent = contactTotal ? contactTotal.toLocaleString() : (loadedContacts.length ? loadedContacts.length.toLocaleString() : "—");
+  if (!loadedContacts.length) return;
+  const engaged = loadedContacts.filter((item) => item.engaged).length;
+  if (byId("audience-engaged")) byId("audience-engaged").textContent = engaged.toLocaleString();
+  if (byId("audience-not-engaged")) byId("audience-not-engaged").textContent = (loadedContacts.length - engaged).toLocaleString();
+  if (byId("audience-email-activity")) byId("audience-email-activity").textContent = loadedContacts.filter((item) => item.email_engaged).length.toLocaleString();
+  if (byId("audience-call-activity")) byId("audience-call-activity").textContent = loadedContacts.filter((item) => item.call_engaged).length.toLocaleString();
+  if (byId("audience-other-activity")) byId("audience-other-activity").textContent = loadedContacts.filter((item) => item.task_engaged).length.toLocaleString();
+}
+
+async function createCampaign() {
+  const button = byId("create-campaign");
+  if (!button) return;
+  const name = byId("campaign-name")?.value.trim() || "";
+  const channel = currentChannel();
+  if (!name) return setMessage("campaign-message", "Enter a campaign name.", true);
+  if (selectedContactIds.size < 1 || selectedContactIds.size > 50) return setMessage("campaign-message", "Select between 1 and 50 contacts.", true);
+  button.disabled = true;
+  button.textContent = "Validating eligibility…";
+  try {
+    const eligibility = await jsonFetch("/api/contacts/eligibility", {
+      method: "POST",
+      body: JSON.stringify({contact_ids: selectedContactList(), channel, lookback_days: Number(byId("lookback-days")?.value || 90)})
+    });
+    if (eligibility.excluded_count > 0) {
+      eligibilityResults[channel] = eligibility;
+      updateSelectionCounts();
+      const reasons = (eligibility.excluded || []).slice(0, 6).map((item) => (item.name || item.id) + ": " + (item.reasons || []).join(", ")).join(" | ");
+      throw new Error(eligibility.eligible_count + " eligible and " + eligibility.excluded_count + " excluded. Review the eligibility reasons: " + reasons);
+    }
+    button.textContent = "Saving campaign…";
+    const payload = {
+      name,
+      channel,
+      contact_ids: selectedContactList(),
+      filters: accountFilters(),
+      lookback_days: Number(byId("lookback-days")?.value || 90),
+      salesforce_fields: buildSalesforceFields()
+    };
+    const result = await jsonFetch("/api/campaigns", {method: "POST", body: JSON.stringify(payload)});
+    setMessage("campaign-message", "Campaign saved with " + result.contacts + " eligible contacts. Opening " + (channel === "CALL" ? "calling" : "email") + " campaigns…");
+    if (channel === "CALL") {
+      window.location.href = "/calling-campaigns?queue=" + encodeURIComponent(result.id);
+    } else {
+      window.location.href = "/campaigns?compose=" + encodeURIComponent(result.id);
+    }
+  } catch (error) {
+    setMessage("campaign-message", error.message, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Save campaign";
+    updateSelectionCounts();
+  }
+}
+byId("create-campaign")?.addEventListener("click", createCampaign);
+
 async function filesToAttachments(files){const result=[];let total=0;for(const file of files){const bytes=new Uint8Array(await file.arrayBuffer());total+=bytes.length;if(result.length>=8||total>2800000)throw new Error("Choose up to 8 files and keep combined attachment size under 2.8 MB.");let binary="";for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));result.push({name:file.name,contentType:file.type||"application/octet-stream",contentBytes:btoa(binary)});}return result;}
 byId("send-campaign")?.addEventListener("click",async()=>{if(!activeCampaignId)return;const button=byId("send-campaign");button.disabled=true;button.textContent="Sending…";try{const attachments=await filesToAttachments(byId("email-attachments")?.files||[]),split=v=>v.split(",").map(x=>x.trim()).filter(Boolean);const result=await jsonFetch("/api/campaigns/"+encodeURIComponent(activeCampaignId)+"/send",{method:"POST",body:JSON.stringify({subject:byId("email-subject").value,html:byId("email-html").value,cc:split(byId("email-cc").value),bcc:split(byId("email-bcc").value),attachments})});setMessage("send-message","Accepted: "+result.accepted_count+" · Failed: "+result.failed_count+" · Unknown: "+result.unknown_count+" · Salesforce activity sync failures: "+result.salesforce_activity_sync_failed);await loadSavedCampaigns();}catch(error){setMessage("send-message",error.message,true);}finally{button.disabled=false;button.textContent="Send through Outlook";}});
 async function loadSavedCampaigns(){
@@ -185,4 +589,4 @@ async function loadReports(){
 function addReportCell(row,value){const cell=document.createElement("td");cell.textContent=value??"—";row.appendChild(cell);return cell;}
 byId("refresh-reports")?.addEventListener("click",loadReports);
 byId("report-period")?.addEventListener("change",loadReports);
-loadSavedCampaigns();loadReports();loadFilterOptions();
+loadSavedCampaigns();loadReports();loadFilterOptions();loadCampaignMetadata();updateSelectionCounts();updateAudienceMetrics();
