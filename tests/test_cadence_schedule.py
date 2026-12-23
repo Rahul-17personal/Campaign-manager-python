@@ -18,9 +18,9 @@ def test_weekly_cadence_uses_sunday_zero_weekday_values():
     assert result == datetime(2026, 12, 25, 4, 30, tzinfo=timezone.utc)
 
 def test_weekly_interval_respects_anchor_week():
-    after = datetime(2026, 12, 23, 0, 0, tzinfo=timezone.utc)
+    after = datetime(2026, 12, 25, 5, 0, tzinfo=timezone.utc)
     result = next_cadence_run_at("WEEKLY", 2, [5], "10:00", "Asia/Kolkata", "2026-12-23", after)
-    assert result == datetime(2027, 1, 1, 4, 30, tzinfo=timezone.utc)
+    assert result == datetime(2027, 1, 8, 4, 30, tzinfo=timezone.utc)
 
 def test_nonexistent_dst_wall_time_is_skipped():
     after = datetime(2026, 3, 8, 0, 0, tzinfo=timezone.utc)
