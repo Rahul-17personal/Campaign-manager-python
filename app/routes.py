@@ -621,9 +621,12 @@ def _report_payload(user: User, db: Session, period: str):
         event_counts[event.event_type] = event_counts.get(event.event_type, 0) + 1
         key = event.event_at.date().isoformat()
         daily = timeline.setdefault(key, {"date": key, "outlook": 0, "reply": 0, "orum": 0, "replies": 0, "opens": 0, "clicks": 0})
-        daily[event.provider.lower() if event.provider.lower() in {"outlook", "reply_io", "orum"} else "reply"] += 1 if event.provider != "REPLY_IO" else 0
-        if event.provider == "REPLY_IO":
+        if event.provider == "OUTLOOK":
+            daily["outlook"] += 1
+        elif event.provider == "REPLY_IO":
             daily["reply"] += 1
+        elif event.provider == "ORUM":
+            daily["orum"] += 1
         if event.event_type in {"email_replied", "contact_replied"}:
             daily["replies"] += 1
         if event.event_type == "email_opened":
