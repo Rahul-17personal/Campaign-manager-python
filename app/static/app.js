@@ -3,14 +3,63 @@ const byId=id=>document.getElementById(id), selectedAccountIds=new Set(), select
 let accountCursor=null,contactCursor=null,accountTotal=0,contactTotal=0,activeCampaignId=null,autoSelectedInitialContacts=false,lookbackDays=90;
 function setMessage(id,message,error=false){const el=byId(id);if(el){el.textContent=message||"";el.classList.toggle("error",error);}}
 function accountFilters(){return {industry:byId("industry")?.value||"",industry_group:byId("industry-group")?.value||"",team:byId("team")?.value||"",campaign_type:byId("campaign-type")?.value||"",country:byId("country")?.value||"",state:byId("state")?.value||"",time_zone:byId("time-zone")?.value||"",hq_region:byId("hq-region")?.value||""};}
-function accountSummary(){if(byId("account-summary"))byId("account-summary").textContent=accountTotal+" matching account(s) · "+selectedAccountIds.size+" selected";if(byId("load-contacts"))byId("load-contacts").disabled=selectedAccountIds.size===0;}
-function renderAccount(row){const tr=document.createElement("tr");tr.dataset.accountId=row.id;const td=document.createElement("td"),check=document.createElement("input");check.type="checkbox";check.checked=selectedAccountIds.has(row.id);check.setAttribute("aria-label","Select "+(row.name||"account"));check.addEventListener("change",()=>{if(check.checked)selectedAccountIds.add(row.id);else selectedAccountIds.delete(row.id);accountSummary();});td.appendChild(check);tr.appendChild(td);for(const value of [row.name,row.industry,row.industry_group,row.team,row.campaign_type,row.country,row.state,row.time_zone,row.hq_region,row.contact_count]){const cell=document.createElement("td");cell.textContent=value||"—";tr.appendChild(cell);}return tr;}
+function accountSummary(){
+ if(byId("account-summary"))byId("account-summary").textContent=accountTotal+" matching account(s) · "+selectedAccountIds.size+" selected";
+ if(byId("selected-account-count"))byId("selected-account-count").textContent=String(selectedAccountIds.size);
+ if(byId("load-contacts"))byId("load-contacts").disabled=selectedAccountIds.size===0;
+ if(byId("account-selection-note"))byId("account-selection-note").textContent=selectedAccountIds.size+" account(s) selected. Load their contacts to continue.";
+}
+let loadedAccountRows=[];
+function applyAccountListFilters(){
+ const search=(byId("account-search")?.value||"").trim().toLowerCase();
+ const state=(byId("state-list-filter")?.value||"").trim().toLowerCase();
+ const zone=(byId("time-zone-list-filter")?.value||"").trim().toLowerCase();
+ const hq=(byId("hq-region-list-filter")?.value||"").trim().toLowerCase();
+ let visible=0;
+ document.querySelectorAll("#account-rows tr[data-account-id]").forEach(row=>{
+   const match=(!search||row.dataset.search.includes(search))&&(!state||row.dataset.state.includes(state))&&(!zone||row.dataset.zone.includes(zone))&&(!hq||row.dataset.hq.includes(hq));
+   row.hidden=!match;if(match)visible++;
+ });
+ if(byId("account-filter-summary"))byId("account-filter-summary").textContent=visible+" visible account(s) on this page";
+}
+function renderAccount(row){
+ const tr=document.createElement("tr");tr.dataset.accountId=row.id;
+ tr.dataset.search=[row.name,row.industry,row.industry_group,row.country,row.state,row.time_zone,row.hq_region].filter(Boolean).join(" ").toLowerCase();
+ tr.dataset.state=String(row.state||"").toLowerCase();tr.dataset.zone=String(row.time_zone||"").toLowerCase();tr.dataset.hq=String(row.hq_region||"").toLowerCase();
+ const td=document.createElement("td"),check=document.createElement("input");check.type="checkbox";check.checked=selectedAccountIds.has(row.id);check.setAttribute("aria-label","Select "+(row.name||"account"));
+ check.addEventListener("change",()=>{if(check.checked)selectedAccountIds.add(row.id);else selectedAccountIds.delete(row.id);accountSummary();});
+ td.appendChild(check);tr.appendChild(td);
+ for(const value of [row.name,row.industry,row.industry_group,row.country,row.state,row.time_zone,row.hq_region,row.contact_count]){
+   const cell=document.createElement("td");cell.textContent=value||"—";tr.appendChild(cell);
+ }
+ return tr;
+}
 async function loadFilterOptions(){if(!byId("country"))return;try{const result=await jsonFetch("/api/accounts/filter-options?country="+encodeURIComponent(byId("country")?.value||""));const ids={industries:"industries-list",industry_groups:"industry-groups-list",teams:"teams-list",campaign_types:"campaign-types-list",countries:"countries-list",states:"states-list",time_zones:"time-zones-list",hq_regions:"hq-regions-list"};for(const [key,id] of Object.entries(ids)){const list=byId(id);if(!list)continue;list.replaceChildren();for(const value of result[key]||[]){const option=document.createElement("option");option.value=value;list.appendChild(option);}}}catch(error){setMessage("discovery-message","Filter suggestions unavailable: "+error.message,true);}}
-async function loadAccounts(next=false){const button=byId("search-accounts"),rows=byId("account-rows");if(!rows)return;if(!next){rows.innerHTML="";selectedAccountIds.clear();accountCursor=null;accountTotal=0;}button.disabled=true;button.textContent="Searching…";setMessage("discovery-message","");try{const params=new URLSearchParams(next?{next_records_url:accountCursor||""}:{...accountFilters(),sort_by:byId("account-sort-by")?.value||"name",sort_order:byId("account-sort-order")?.value||"ASC"});const data=await jsonFetch("/api/accounts/overview?"+params);if(!next)accountTotal=data.total_size||0;for(const account of data.records||[])rows.appendChild(renderAccount(account));if(!rows.children.length)rows.innerHTML='<tr><td colspan="11" class="empty">No matching accounts.</td></tr>';accountCursor=data.next_records_url||null;byId("load-more-accounts").hidden=!accountCursor;byId("select-all-accounts").checked=false;accountSummary();await loadFilterOptions();}catch(error){setMessage("discovery-message",error.message,true);}finally{button.disabled=false;button.textContent="Search accounts";}}
+async function loadAccounts(next=false){
+ const button=byId("search-accounts"),rows=byId("account-rows");if(!rows)return;
+ if(!next){rows.innerHTML="";selectedAccountIds.clear();accountCursor=null;accountTotal=0;loadedAccountRows=[];}
+ button.disabled=true;button.textContent="Searching…";setMessage("discovery-message","");
+ try{
+  const params=new URLSearchParams(next?{next_records_url:accountCursor||""}:{...accountFilters(),sort_by:byId("account-sort-by")?.value||"name",sort_order:byId("account-sort-order")?.value||"ASC"});
+  const data=await jsonFetch("/api/accounts/overview?"+params);if(!next)accountTotal=data.total_size||0;
+  loadedAccountRows.push(...(data.records||[]));
+  for(const account of data.records||[])rows.appendChild(renderAccount(account));
+  if(!rows.children.length)rows.innerHTML='<tr><td colspan="9" class="empty">No matching accounts.</td></tr>';
+  accountCursor=data.next_records_url||null;byId("load-more-accounts").hidden=!accountCursor;byId("select-all-accounts").checked=false;
+  accountSummary();applyAccountListFilters();await loadFilterOptions();updateAudienceMetrics();
+ }catch(error){setMessage("discovery-message",error.message,true);}
+ finally{button.disabled=false;button.textContent="Find accounts";}
+}
 byId("search-accounts")?.addEventListener("click",()=>loadAccounts(false));
 byId("account-sort-by")?.addEventListener("change",()=>loadAccounts(false));
-byId("account-sort-order")?.addEventListener("change",()=>loadAccounts(false));byId("load-more-accounts")?.addEventListener("click",()=>loadAccounts(true));byId("country")?.addEventListener("change",loadFilterOptions);
-byId("select-all-accounts")?.addEventListener("change",event=>{const checked=event.target.checked;document.querySelectorAll("#account-rows tr[data-account-id]").forEach(row=>{const box=row.querySelector('input[type="checkbox"]');if(box)box.checked=checked;if(checked)selectedAccountIds.add(row.dataset.accountId);else selectedAccountIds.delete(row.dataset.accountId);});accountSummary();});
+byId("account-sort-order")?.addEventListener("change",()=>loadAccounts(false));
+byId("load-more-accounts")?.addEventListener("click",()=>loadAccounts(true));
+byId("country")?.addEventListener("change",loadFilterOptions);
+["account-search","state-list-filter","time-zone-list-filter","hq-region-list-filter"].forEach(id=>byId(id)?.addEventListener("input",applyAccountListFilters));
+byId("clear-account-filters")?.addEventListener("click",()=>{["account-search","state-list-filter","time-zone-list-filter","hq-region-list-filter"].forEach(id=>{if(byId(id))byId(id).value="";});applyAccountListFilters();});
+byId("prompt-example")?.addEventListener("click",()=>{if(byId("campaign-prompt"))byId("campaign-prompt").value="Technology companies in the US and UK, with no recent engagement in the last 90 days.";});
+byId("reset-discovery-filters")?.addEventListener("click",()=>{["team","campaign-type","country","industry-group","industry","state","time-zone","hq-region"].forEach(id=>{if(byId(id))byId(id).value="";});if(byId("lookback-days"))byId("lookback-days").value="90";loadFilterOptions();});
+byId("select-all-accounts")?.addEventListener("change",event=>{const checked=event.target.checked;document.querySelectorAll("#account-rows tr[data-account-id]:not([hidden])").forEach(row=>{const box=row.querySelector('input[type="checkbox"]');if(box)box.checked=checked;if(checked)selectedAccountIds.add(row.dataset.accountId);else selectedAccountIds.delete(row.dataset.accountId);});accountSummary();});
 byId("parse-campaign-prompt")?.addEventListener("click",async()=>{const button=byId("parse-campaign-prompt"),prompt=byId("campaign-prompt")?.value.trim();if(!prompt)return setMessage("ai-prompt-message","Describe the audience first.",true);button.disabled=true;button.textContent="Generating…";try{const f=await jsonFetch("/api/campaigns/parse",{method:"POST",body:JSON.stringify({prompt})});const map={industry:(f.industries||[]).join(", "),"industry-group":(f.industryGroups||[]).join(", "),team:f.team||"","campaign-type":f.campaignType||"",country:(f.countries||[]).join(", "),state:(f.states||[]).join(", "),"time-zone":(f.timeZones||[]).join(", "),"hq-region":(f.hqRegions||[]).join(", ")};for(const [id,value] of Object.entries(map))if(byId(id))byId(id).value=value;lookbackDays=Number(f.lookbackDays||90);if(byId("lookback-days"))byId("lookback-days").value=lookbackDays;setMessage("ai-prompt-message","Filters generated. Review them, then search Salesforce accounts.");await loadFilterOptions();}catch(error){setMessage("ai-prompt-message",error.message,true);}finally{button.disabled=false;button.textContent="Generate filters";}});
 function updateSelectionCounts(){if(byId("contact-count"))byId("contact-count").textContent=contactTotal+" contacts";if(byId("selected-count"))byId("selected-count").textContent=selectedContactIds.size+" selected";if(byId("excluded-count"))byId("excluded-count").textContent=document.querySelectorAll("#contact-rows tr[data-engaged=true]").length+" engaged on this page";if(byId("create-campaign"))byId("create-campaign").disabled=selectedContactIds.size===0||selectedContactIds.size>50||!byId("campaign-name").value.trim();document.querySelectorAll("#contact-rows input[type=checkbox]").forEach(box=>{if(!box.checked)box.disabled=selectedContactIds.size>=50;});}
 function renderContact(contact){const tr=document.createElement("tr");tr.dataset.engaged=String(Boolean(contact.engaged));tr.dataset.contactId=contact.id;tr.dataset.emailOptOut=String(contact.email_opt_out);tr.dataset.dnc=String(contact.do_not_call);const select=document.createElement("td"),box=document.createElement("input");box.type="checkbox";box.checked=selectedContactIds.has(contact.id);box.disabled=selectedContactIds.size>=50&&!box.checked;box.addEventListener("change",()=>{if(box.checked)selectedContactIds.add(contact.id);else selectedContactIds.delete(contact.id);updateSelectionCounts();});select.appendChild(box);tr.appendChild(select);const name=document.createElement("td");name.textContent=contact.name||"Unnamed contact";tr.appendChild(name);for(const value of [contact.account_name,contact.email,contact.mobile_phone]){const td=document.createElement("td");td.textContent=value||"—";tr.appendChild(td);}const engagement=document.createElement("td"),tag=document.createElement("span");tag.className=contact.engaged?"tag tag-warning":"tag";tag.textContent=contact.engaged?"Recent activity":"No recent activity";engagement.appendChild(tag);tr.appendChild(engagement);const flags=document.createElement("td");flags.textContent=byId("campaign-channel").value==="EMAIL"?(contact.email_opt_out===false?"Email allowed":contact.email_opt_out===true?"Opted out":"Opt-out unknown"):(contact.do_not_call===false?"Calling allowed":contact.do_not_call===true?"Do Not Call":"DNC unknown");tr.appendChild(flags);return tr;}
