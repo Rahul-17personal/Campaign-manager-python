@@ -71,32 +71,164 @@ async def me(request: Request, db: Session = Depends(get_db)):
     return {"authenticated":True,"name":user.display_name or user.username,"salesforce_user_id":user.salesforce_user_id}
 
 @router.get("/api/accounts/overview")
-async def accounts_overview(request: Request, industry: str = "", country: str = "", state: str = "", time_zone: str = "", hq_region: str = "", limit: int = Query(100,ge=1,le=200), db: Session = Depends(get_db)):
-    user=require_user(request,db); sf=SalesforceClient(user,db); clauses=[]
-    for value, field in [(industry,settings.sf_account_industry_field),(country,settings.sf_account_country_field),(state,settings.sf_account_state_field),(time_zone,settings.sf_account_time_zone_field),(hq_region,settings.sf_account_hq_region_field)]:
-        if value.strip(): clauses.append(f"{valid_field(field)} = {soql_literal(value.strip())}")
-    fields=list(dict.fromkeys(["Id","Name",valid_field(settings.sf_account_industry_field),valid_field(settings.sf_account_country_field),valid_field(settings.sf_account_state_field),valid_field(settings.sf_account_time_zone_field),valid_field(settings.sf_account_hq_region_field)]))
-    soql="SELECT "+", ".join(fields)+" FROM Account"
-    if clauses: soql+=" WHERE "+" AND ".join(clauses)
-    soql+=" ORDER BY Name LIMIT "+str(limit)
-    try: result=await sf.query(soql)
-    except Exception as exc: raise HTTPException(502,str(exc))
-    return {"total_size":result.get("totalSize",0),"records":result.get("records",[]),"next_records_url":result.get("nextRecordsUrl")}
-
+async def accounts_overview(request: Request, industry: str = "", country: str = "", state: str = "", time_zone: str = "", hq_region: str = "", limit: int = Query(100, ge=1, le=200), db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    sf = SalesforceClient(user, db)
+    described = await sf.describe("Account")
+    readable = {item["name"] for item in described.get("fields", [])}
+    filters = [
+        (industry, settings.sf_account_industry_field, "industry"),
+        (country, settings.sf_account_country_field, "country"),
+        (state, settings.sf_account_state_field, "state"),
+        (time_zone, settings.sf_account_time_zone_field, "time_zone"),
+        (hq_region, settings.sf_account_hq_region_field, "hq_region"),
+    ]
+    clauses = []
+    for value, field_name, label in filters:
+        field_name = valid_field(field_name)
+        if value.strip():
+            if field_name not in readable:
+                raise HTTPException(422, f"Salesforce field {field_name} is not readable by this user.")
+            clauses.append(f"{field_name} = {soql_literal(value.strip())}")
+    mapping = {
+        "industry": settings.sf_account_industry_field,
+        "country": settings.sf_account_country_field,
+        "state": settings.sf_account_state_field,
+        "time_zone": settings.sf_account_time_zone_field,
+        "hq_region": settings.sf_account_hq_region_field,
+    }
+    select_fields = ["Id"]
+    if "Name" in readable:
+        select_fields.append("Name")
+    for field_name in mapping.values():
+        if field_name in readable and field_name not in select_fields:
+            select_fields.append(field_name)
+    soql = "SELECT " + ", ".join(select_fields) + " FROM Account"
+    if clauses:
+        soql += " WHERE " + " AND ".join(clauses)
+    soql += " ORDER BY Name LIMIT " + str(limit)
+    try:
+        result = await sf.query(soql)
+    except Exception as exc:
+        raise HTTPException(502, "Salesforce account query failed: " + str(exc))
+    records = []
+    for row in result.get("records", []):
+        records.append({
+            "id": row.get("Id"), "name": row.get("Name"),
+            "industry": row.get(mapping["industry"]), "country": row.get(mapping["country"]),
+            "state": row.get(mapping["state"]), "time_zone": row.get(mapping["time_zone"]),
+            "hq_region": row.get(mapping["hq_region"]),
+        })
+    return {"total_size": result.get("totalSize", 0), "records": records, "next_records_url": result.get("nextRecordsUrl")}
 @router.get("/api/contacts/search")
-async def contacts_search(request: Request, account_id: str = "", search: str = "", limit: int = Query(100,ge=1,le=200), db: Session = Depends(get_db)):
-    user=require_user(request,db); sf=SalesforceClient(user,db); clauses=[]
-    if account_id: clauses.append("AccountId = "+soql_literal(account_id))
-    if search.strip():
-        needle=search.strip().replace("\\","\\\\").replace("'","\\'")
-        clauses.append("(Name LIKE '%"+needle+"%' OR Email LIKE '%"+needle+"%')")
-    soql="SELECT Id, AccountId, Name, FirstName, LastName, Email, Phone, MobilePhone, HasOptedOutOfEmail, DoNotCall, Account.Name, Account.Industry FROM Contact"
-    if clauses: soql+=" WHERE "+" AND ".join(clauses)
-    soql+=" ORDER BY Name LIMIT "+str(limit)
-    try: result=await sf.query(soql)
-    except Exception as exc: raise HTTPException(502,str(exc))
-    return {"total_size":result.get("totalSize",0),"records":result.get("records",[]),"next_records_url":result.get("nextRecordsUrl")}
-
+async def contacts_search(request: Request, account_ids: str = "", account_id: str = "", search: str = "", limit: int = Query(100, ge=1, le=200), next_records_url: str = "", db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    sf = SalesforceClient(user, db)
+    if next_records_url:
+        expected_prefix = f"/services/data/{settings.salesforce_api_version}/query/"
+        if not next_records_url.startswith(expected_prefix) or "://" in next_records_url or next_records_url.startswith("//"):
+            raise HTTPException(400, "Invalid Salesforce continuation cursor.")
+        try:
+            result = await sf.request("GET", next_records_url)
+        except Exception as exc:
+            raise HTTPException(502, "Salesforce contact page failed: " + str(exc))
+    else:
+        described = await sf.describe("Contact")
+        readable = {item["name"] for item in described.get("fields", [])}
+        account_described = await sf.describe("Account")
+        account_readable = {item["name"] for item in account_described.get("fields", [])}
+        contact_map = {
+            "account": "AccountId", "name": "Name", "first_name": "FirstName", "last_name": "LastName",
+            "email": settings.sf_contact_email_field, "phone": settings.sf_contact_phone_field,
+            "mobile_phone": settings.sf_contact_mobile_phone_field, "email_opt_out": settings.sf_contact_opt_out_field,
+            "do_not_call": settings.sf_contact_do_not_call_field,
+        }
+        if "Name" not in readable or "AccountId" not in readable:
+            raise HTTPException(422, "This Salesforce user must have Contact Name and AccountId read access.")
+        selected = ["Id"]
+        for field_name in contact_map.values():
+            field_name = valid_field(field_name)
+            if field_name in readable and field_name not in selected:
+                selected.append(field_name)
+        account_map = {
+            "name": "Name", "industry": settings.sf_account_industry_field,
+            "country": settings.sf_account_country_field, "state": settings.sf_account_state_field,
+            "time_zone": settings.sf_account_time_zone_field, "hq_region": settings.sf_account_hq_region_field,
+        }
+        selected_account_fields = []
+        for field_name in account_map.values():
+            field_name = valid_field(field_name)
+            if field_name in account_readable and field_name not in selected_account_fields:
+                selected_account_fields.append(field_name)
+        relation_fields = ["Account." + name for name in selected_account_fields]
+        selected.extend(relation_fields)
+        clauses = []
+        ids = [item.strip() for item in (account_ids or account_id).split(",") if item.strip()]
+        if ids:
+            if any(not __import__("re").fullmatch(r"[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?", item) for item in ids):
+                raise HTTPException(422, "One or more Account IDs are invalid.")
+            clauses.append("AccountId IN (" + ",".join(soql_literal(item) for item in ids) + ")")
+        if search.strip():
+            needle = search.strip().replace("\\", "\\\\").replace("'", "\\'")
+            clauses.append("(Name LIKE '%" + needle + "%' OR " + valid_field(contact_map["email"]) + " LIKE '%" + needle + "%')")
+        soql = "SELECT " + ", ".join(dict.fromkeys(selected)) + " FROM Contact"
+        if clauses:
+            soql += " WHERE " + " AND ".join(clauses)
+        soql += " ORDER BY Name LIMIT " + str(limit)
+        try:
+            result = await sf.query(soql)
+        except Exception as exc:
+            raise HTTPException(502, "Salesforce contact query failed: " + str(exc))
+    rows = result.get("records", [])
+    contact_ids = [row.get("Id") for row in rows if row.get("Id")]
+    engaged_ids = set()
+    email_engaged_ids = set()
+    call_engaged_ids = set()
+    task_engaged_ids = set()
+    if contact_ids:
+        from datetime import timedelta
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=settings.engagement_lookback_days)).date().isoformat()
+        literals = "(" + ",".join(soql_literal(item) for item in contact_ids) + ")"
+        try:
+            tasks = await sf.query_all("SELECT Id, WhoId, Subject, Type, ActivityDate FROM Task WHERE WhoId IN " + literals + " AND ActivityDate >= " + cutoff, 5000)
+            for task in tasks:
+                who = str(task.get("WhoId") or "")
+                if not who:
+                    continue
+                task_engaged_ids.add(who)
+                subject = str(task.get("Subject") or "").lower()
+                kind = str(task.get("Type") or "").lower()
+                if "call" in subject or kind == "call":
+                    call_engaged_ids.add(who)
+                if "email" in subject or kind == "email":
+                    email_engaged_ids.add(who)
+        except Exception as exc:
+            raise HTTPException(502, "Recent Salesforce Task activity could not be checked; discovery is blocked to avoid unsafe selection. " + str(exc))
+        try:
+            emails = await sf.query_all("SELECT Id, RelationId, MessageDate FROM EmailMessage WHERE RelationId IN " + literals + " AND MessageDate >= " + cutoff, 5000)
+            email_engaged_ids.update(str(item.get("RelationId")) for item in emails if item.get("RelationId"))
+        except Exception:
+            # Some Salesforce orgs restrict EmailMessage.RelationId queries.
+            pass
+        engaged_ids = task_engaged_ids | email_engaged_ids | call_engaged_ids
+    output = []
+    for row in rows:
+        account = row.get("Account") if isinstance(row.get("Account"), dict) else {}
+        cid = str(row.get("Id"))
+        output.append({
+            "id": cid, "account_id": row.get("AccountId"),
+            "name": row.get("Name"), "first_name": row.get("FirstName"), "last_name": row.get("LastName"),
+            "email": row.get(settings.sf_contact_email_field), "phone": row.get(settings.sf_contact_phone_field),
+            "mobile_phone": row.get(settings.sf_contact_mobile_phone_field),
+            "email_opt_out": row.get(settings.sf_contact_opt_out_field),
+            "do_not_call": row.get(settings.sf_contact_do_not_call_field),
+            "account_name": account.get("Name"), "account_industry": account.get(settings.sf_account_industry_field),
+            "country": account.get(settings.sf_account_country_field), "state": account.get(settings.sf_account_state_field),
+            "time_zone": account.get(settings.sf_account_time_zone_field), "hq_region": account.get(settings.sf_account_hq_region_field),
+            "email_engaged": cid in email_engaged_ids, "call_engaged": cid in call_engaged_ids,
+            "task_engaged": cid in task_engaged_ids, "engaged": cid in engaged_ids,
+        })
+    return {"total_size": result.get("totalSize", len(output)), "records": output, "next_records_url": result.get("nextRecordsUrl"), "lookback_days": settings.engagement_lookback_days}
 @router.post("/api/campaigns")
 async def create_campaign(body: CampaignCreate, request: Request, db: Session = Depends(get_db)):
     user=require_user(request,db); channel=body.channel.upper()
