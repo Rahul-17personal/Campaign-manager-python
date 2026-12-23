@@ -23,6 +23,7 @@
   </div>
   <div class="filter-grid">
     <label>Industry<input id="industry" list="industries-list" placeholder="e.g. Banking"><datalist id="industries-list"></datalist></label>
+    <label>Industry group<input id="industry-group" list="industry-groups-list" placeholder="Optional mapped field"><datalist id="industry-groups-list"></datalist></label>
     <label>Team<input id="team" list="teams-list" placeholder="Optional mapped field"><datalist id="teams-list"></datalist></label>
     <label>Campaign type<input id="campaign-type" list="campaign-types-list" placeholder="Optional mapped field"><datalist id="campaign-types-list"></datalist></label>
     <label>Country<input id="country" list="countries-list" placeholder="Country__c value"><datalist id="countries-list"></datalist></label>
@@ -31,8 +32,9 @@
     <label>HQ region<input id="hq-region" list="hq-regions-list" placeholder="Account_HQ_Region_c__c"><datalist id="hq-regions-list"></datalist></label>
     <label>Engagement days<input id="lookback-days" type="number" min="1" max="3650" value="90"></label>
   </div>
+  <div class="account-sort"><label>Sort accounts by<select id="account-sort-by"><option value="name">Account name</option><option value="industry">Industry</option><option value="industry_group">Industry group</option><option value="team">Team</option><option value="campaign_type">Campaign type</option><option value="country">Country</option><option value="state">State</option><option value="time_zone">Time zone</option><option value="hq_region">HQ region</option></select></label><label>Order<select id="account-sort-order"><option value="ASC">Ascending</option><option value="DESC">Descending</option></select></label></div>
   <div class="toolbar"><div id="account-summary" class="muted">No account search has been run.</div><div class="toolbar-actions"><button class="button button-light" id="load-more-accounts" hidden>Load more</button><button class="button button-primary" id="load-contacts" disabled>Load contacts from selected accounts</button></div></div>
-  <div class="table-wrap"><table><thead><tr><th><input id="select-all-accounts" type="checkbox" aria-label="Select all accounts on this page"></th><th>Account</th><th>Industry</th><th>Team</th><th>Campaign type</th><th>Country</th><th>State</th><th>Time zone</th><th>HQ region</th></tr></thead><tbody id="account-rows"><tr><td colspan="9" class="empty">Search to load matching Salesforce accounts.</td></tr></tbody></table></div>
+  <div class="table-wrap"><table><thead><tr><th><input id="select-all-accounts" type="checkbox" aria-label="Select all accounts on this page"></th><th>Account</th><th>Industry</th><th>Industry group</th><th>Team</th><th>Campaign type</th><th>Country</th><th>State</th><th>Time zone</th><th>HQ region</th><th>Contacts</th></tr></thead><tbody id="account-rows"><tr><td colspan="11" class="empty">Search to load matching Salesforce accounts.</td></tr></tbody></table></div>
   <div id="discovery-message" class="message" role="status"></div>
 </section>
 <section class="panel" id="contact-stage" hidden>
