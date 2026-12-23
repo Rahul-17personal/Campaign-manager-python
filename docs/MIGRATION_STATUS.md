@@ -25,9 +25,15 @@ All work in this pass is in `Rahul-17personal/Campaign-manager-python`, branch `
 - Campaign edits cannot remove contacts with accepted/uncertain email sends or completed call activity.
 - Campaign deletion is a soft archive in this Python pass. It preserves audit history and does not delete the remote Salesforce Campaign record.
 
+## Discovery filter alignment
+
+The Python discovery page now uses searchable checkbox multi-selects for Country, Industry Groups and Individual Industries. Country selection refreshes the dependent State, Time Zone and Account HQ Region choices. The Account table includes account search, those dependent filters, Min/Max ranges for total/engaged/non-engaged contacts, engagement-based sorting, 100-row keyset pagination and retained Account selections while the local table filters change.
+
+Per-Account engagement metrics are calculated asynchronously across the entire matching Contact audience in 500-contact batches. The range controls remain disabled until the calculation is complete. The metrics progress registry is process-local with a 30-minute TTL; use one web process for local development and move progress state to Redis or a database-backed job table before scaling to multiple web workers/replicas.
+
 ## External integration gates
 
-The final verified CI run reported 28 passed and 4 skipped. The skipped tests are the provider connection probes because live secrets/endpoints were not configured; no real email was sent and no provider-side CRM activity or call was created.
+The latest verified CI run for the filter/workspace changes reported 33 passed and 4 skipped. The skipped tests are the provider connection probes because live secrets/endpoints were not configured; no real email was sent and no provider-side CRM activity or call was created.
 
 No integration credentials or live tenant were supplied in this execution. The live tests are therefore opt-in and may report skipped. A passing local test suite or a skipped provider test does not prove that your real environment is connected.
 
