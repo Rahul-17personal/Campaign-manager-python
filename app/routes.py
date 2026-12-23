@@ -52,15 +52,36 @@ class CadenceCreate(BaseModel):
     frequency: Literal["DAILY", "WEEKLY"]
     interval: int = Field(ge=1, le=30)
     days_of_week: list[int] = Field(default_factory=list, max_length=7)
-    send_time: str = Field(pattern=r"^([01]\\d|2[0-3]):[0-5]\\d$")
+    send_time: str = Field(min_length=5, max_length=5)
     time_zone: str = Field(min_length=1, max_length=100)
-    start_date: str = Field(pattern=r"^\\d{4}-\\d{2}-\\d{2}$")
+    start_date: str = Field(min_length=10, max_length=10)
     max_runs: int = Field(ge=1, le=30)
     subject: str = Field(min_length=1, max_length=255)
     html: str = Field(min_length=1, max_length=50000)
     cc: list[str] = Field(default_factory=list, max_length=10)
     bcc: list[str] = Field(default_factory=list, max_length=10)
     attachments: list["EmailAttachment"] = Field(default_factory=list, max_length=8)
+
+    @field_validator("send_time")
+    @classmethod
+    def validate_send_time(cls, value):
+        if len(value) != 5 or value[2] != ":" or not value[:2].isdigit() or not value[3:].isdigit():
+            raise ValueError("Send time must use 24-hour HH:MM format.")
+        hour, minute = int(value[:2]), int(value[3:])
+        if hour > 23 or minute > 59:
+            raise ValueError("Send time must use 24-hour HH:MM format.")
+        return value
+
+    @field_validator("start_date")
+    @classmethod
+    def validate_start_date(cls, value):
+        try:
+            parsed = datetime.strptime(value, "%Y-%m-%d").date()
+        except ValueError as exc:
+            raise ValueError("Start date must use YYYY-MM-DD.") from exc
+        if parsed.isoformat() != value:
+            raise ValueError("Start date must use YYYY-MM-DD.")
+        return value
 
     @field_validator("days_of_week")
     @classmethod
