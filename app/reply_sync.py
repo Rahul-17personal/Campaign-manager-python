@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 from app.models import ActivityEvent, User
+from app.config import settings
 from app.salesforce import SalesforceClient, soql_literal
 
 TASK_EVENT_TYPES = {
@@ -65,7 +66,7 @@ async def ingest_reply_activity(
     sf = SalesforceClient(user, db)
     try:
         matches = await sf.query_all(
-            "SELECT Id, Name FROM Contact WHERE Email = " + soql_literal(contact_email.strip()) + " LIMIT 2",
+            "SELECT Id, Name FROM Contact WHERE " + settings.sf_contact_email_field + " = " + soql_literal(contact_email.strip()) + " LIMIT 2",
             2,
         )
         if not matches:
