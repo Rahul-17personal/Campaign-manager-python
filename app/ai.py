@@ -71,3 +71,65 @@ async def parse_campaign_prompt(prompt: str) -> dict:
         "industryGroups": _strings(parsed.get("industryGroups", []), "industryGroups"),
         "lookbackDays": lookback,
     }
+
+
+async def generate_campaign_email_draft(prompt: str, campaign_name: str, industries: list[str]) -> dict:
+    """
+    Generate an email draft using Claude when configured.
+    Without an API key, return a safe editable starter that uses merge fields.
+    """
+    clean_prompt = (prompt or "").strip()[:4000]
+    industry_context = ", ".join(sorted({item.strip() for item in industries if item and item.strip()}))
+    fallback_subject = "An idea for {{accountName}}"
+    fallback_html = (
+        "<p>Hi {{firstName}},</p>"
+        "<p>I’m reaching out because I thought it could be useful to connect with "
+        "<strong>{{accountName}}</strong>.</p>"
+        "<p>Would you be open to a brief conversation next week?</p>"
+        "<p>Best regards,<br>{{senderName}}</p>"
+    )
+    if not settings.anthropic_api_key.strip():
+        return {
+            "subject": fallback_subject,
+            "html": fallback_html,
+            "source": "industry-template",
+            "message": "Starter draft loaded. Add ANTHROPIC_API_KEY to enable AI-generated copy.",
+        }
+
+    client = AsyncAnthropic(api_key=settings.anthropic_api_key)
+    system = (
+        "You are an enterprise B2B outreach copywriter. Return valid JSON only with exactly "
+        "two string keys: subject and html. Write concise, professional, truthful copy. "
+        "Do not invent product capabilities, customer facts, statistics, prior relationships, "
+        "or commitments. Use only these merge fields where useful: {{firstName}}, {{lastName}}, "
+        "{{fullName}}, {{email}}, {{accountName}}, {{industry}}, {{campaignName}}, {{senderName}}. "
+        "Keep HTML email-safe and use simple p, strong, em, ul, li and a tags. No scripts or styles."
+    )
+    user_message = (
+        "Campaign: " + campaign_name + "\n"
+        "Known account industries in this audience: " + (industry_context or "not specified") + "\n"
+        "Instructions: " + (clean_prompt or "Create a concise introductory email and request a short discovery conversation.")
+    )
+    response = await client.messages.create(
+        model=settings.anthropic_model,
+        max_tokens=1200,
+        system=system,
+        messages=[{"role": "user", "content": user_message}],
+    )
+    raw = next((item.text for item in response.content if getattr(item, "type", None) == "text"), "").strip()
+    if raw.startswith("```"):
+        parts = raw.splitlines()
+        if parts and parts[0].startswith("```"):
+            parts = parts[1:]
+        if parts and parts[-1].strip() == "```":
+            parts = parts[:-1]
+        raw = "\n".join(parts).strip()
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("Claude did not return a valid email draft. Please retry or edit the starter draft.") from exc
+    subject = parsed.get("subject")
+    html = parsed.get("html")
+    if not isinstance(subject, str) or not subject.strip() or not isinstance(html, str) or not html.strip():
+        raise RuntimeError("Claude returned an incomplete email draft.")
+    return {"subject": subject.strip()[:255], "html": html.strip()[:50000], "source": "claude", "message": "Draft generated with Claude."}
