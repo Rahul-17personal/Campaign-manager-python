@@ -579,6 +579,7 @@ byId("parse-campaign-prompt")?.addEventListener("click",async()=>{
   if(byId("campaign-type"))byId("campaign-type").value=f.campaignType||"";
   lookbackDays=Number(f.lookbackDays||90);
   if(byId("lookback-days"))byId("lookback-days").value=lookbackDays;
+  await loadFilterOptions();
   setSelectedValues("countries",f.countries||[]);
   setSelectedValues("industryGroups",f.industryGroups||[]);
   setSelectedValues("industries",f.industries||[]);
