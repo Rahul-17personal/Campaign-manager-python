@@ -20,7 +20,7 @@ from app.engagement import calculate_engagement
 from app.integrations import send_power_automate, verify_power_automate, ReplyClient
 from app.email_utils import sanitize_email_html, personalize_email_text
 from app.salesforce_activities import log_outlook_email_task
-from app.ai import parse_campaign_prompt
+from app.ai import parse_campaign_prompt, generate_campaign_email_draft
 from app.reply_sync import ingest_reply_activity, stable_event_hash
 from app.send_limits import reserve_daily_send_quota, local_send_date
 from app.cadence_schedule import next_cadence_run_at
@@ -595,6 +595,26 @@ async def list_campaigns(
         "call_failed": sum(1 for item in c.contacts if item.call_status == "FAILED"),
         "cadence": _cadence_dict(c.cadence),
     } for c in campaigns]
+
+
+class EmailDraftRequest(BaseModel):
+    prompt: str = Field(default="", max_length=4000)
+
+
+@router.post("/api/campaigns/{campaign_id}/draft")
+async def draft_campaign_email(campaign_id: str, body: EmailDraftRequest, request: Request, db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    campaign = db.query(Campaign).filter_by(id=campaign_id, user_id=user.id).one_or_none()
+    if not campaign:
+        raise HTTPException(404, "Campaign not found.")
+    if campaign.channel != "EMAIL":
+        raise HTTPException(409, "Email drafting is only available for email campaigns.")
+    industries = sorted({item.account_industry for item in campaign.contacts if item.account_industry})
+    try:
+        return await generate_campaign_email_draft(body.prompt, campaign.name, industries)
+    except Exception as exc:
+        raise HTTPException(502, "Email draft generation failed: " + str(exc))
+
 
 @router.post("/api/campaigns/{campaign_id}/send")
 async def send_campaign(campaign_id: str, body: EmailSend, request: Request, db: Session = Depends(get_db)):
