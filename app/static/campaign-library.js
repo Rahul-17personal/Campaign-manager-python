@@ -438,6 +438,14 @@
       bcc: $("composer-bcc").value.split(",").map((x) => x.trim()).filter(Boolean),
       attachments: []
     };
+    const cadenceFiles = [...($("composer-attachments").files || [])];
+    const cadenceTotalBytes = cadenceFiles.reduce((sum, file) => sum + file.size, 0);
+    if (cadenceFiles.length > 8 || cadenceTotalBytes > 2800000) {
+      $("cadence-message").textContent = "Cadence attachments are limited to 8 files and 2.8 MB combined.";
+      $("cadence-message").className = "composer-inline-message error";
+      return;
+    }
+    payload.attachments = await Promise.all(cadenceFiles.map(fileToAttachment));
     const button = $("composer-save-cadence");
     button.disabled = true;
     button.textContent = "Saving…";
@@ -578,9 +586,15 @@
 
   const params = new URLSearchParams(window.location.search);
   const composeId = params.get("compose");
+  const queueId = params.get("queue");
   if (composeId && channel === "EMAIL") {
     openComposer(composeId);
     params.delete("compose");
+    window.history.replaceState({}, "", window.location.pathname + (params.toString() ? "?" + params.toString() : ""));
+  }
+  if (queueId && channel === "CALL") {
+    openCallQueue(queueId);
+    params.delete("queue");
     window.history.replaceState({}, "", window.location.pathname + (params.toString() ? "?" + params.toString() : ""));
   }
 })();
