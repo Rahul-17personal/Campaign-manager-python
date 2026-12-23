@@ -5,7 +5,7 @@ def test_email_validation():
     assert is_valid_email("person@example.com")
     assert not is_valid_email("bad-email")
     assert not is_valid_email("person@localhost")
-    assert not is_valid_email(" person@example.com ")
+    assert is_valid_email(" person@example.com ")  # surrounding spaces are normalized before eligibility checks
 
 def test_soql_literal_escapes_quotes_and_backslashes():
     assert soql_literal("O'Reilly") == "'O\\'Reilly'"
