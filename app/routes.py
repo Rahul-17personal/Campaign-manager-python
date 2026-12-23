@@ -8,6 +8,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from fastapi.responses import RedirectResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
+from typing import Literal
 from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import get_db
@@ -39,6 +40,53 @@ class CampaignCreate(BaseModel):
     contact_ids: list[str] = Field(min_length=1, max_length=50)
     filters: dict = Field(default_factory=dict)
     lookback_days: int = Field(default=90, ge=1, le=3650)
+
+class CampaignUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=255)
+    lookback_days: int | None = Field(default=None, ge=1, le=3650)
+    filters: dict | None = None
+    contact_ids: list[str] | None = Field(default=None, min_length=1, max_length=50)
+    status: Literal["DRAFT", "READY", "ARCHIVED"] | None = None
+
+class CadenceCreate(BaseModel):
+    frequency: Literal["DAILY", "WEEKLY"]
+    interval: int = Field(ge=1, le=30)
+    days_of_week: list[int] = Field(default_factory=list, max_length=7)
+    send_time: str = Field(pattern=r"^([01]\\d|2[0-3]):[0-5]\\d$")
+    time_zone: str = Field(min_length=1, max_length=100)
+    start_date: str = Field(pattern=r"^\\d{4}-\\d{2}-\\d{2}$")
+    max_runs: int = Field(ge=1, le=30)
+    subject: str = Field(min_length=1, max_length=255)
+    html: str = Field(min_length=1, max_length=50000)
+    cc: list[str] = Field(default_factory=list, max_length=10)
+    bcc: list[str] = Field(default_factory=list, max_length=10)
+    attachments: list["EmailAttachment"] = Field(default_factory=list, max_length=8)
+
+    @field_validator("days_of_week")
+    @classmethod
+    def validate_days(cls, values):
+        if len(set(values)) != len(values) or any(day < 0 or day > 6 for day in values):
+            raise ValueError("Weekdays must be unique values from 0 (Sunday) through 6 (Saturday).")
+        return values
+
+    @field_validator("cc", "bcc")
+    @classmethod
+    def validate_recipients(cls, values):
+        cleaned = []
+        for value in values:
+            candidate = value.strip()
+            local, separator, domain = candidate.partition("@")
+            if not separator or not local or not domain or any(ch.isspace() for ch in candidate) or "." not in domain:
+                raise ValueError("CC and BCC entries must be valid email addresses.")
+            cleaned.append(candidate)
+        return cleaned
+
+class CadenceAction(BaseModel):
+    action: Literal["pause", "resume", "cancel"]
+
+class DeliveryReconcile(BaseModel):
+    outcome: Literal["ACCEPTED", "NOT_SENT"]
+    note: str = Field(default="", max_length=500)
 
 class EmailAttachment(BaseModel):
     name: str = Field(min_length=1, max_length=180)
