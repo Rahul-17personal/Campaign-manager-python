@@ -487,6 +487,10 @@ async def send_campaign(campaign_id: str, body: EmailSend, request: Request, db:
     campaign = db.query(Campaign).filter_by(id=campaign_id, user_id=user.id).one_or_none()
     if not campaign:
         raise HTTPException(404, "Campaign not found.")
+    if campaign.status == "ARCHIVED":
+        raise HTTPException(409, "Restore this archived campaign before sending.")
+    if campaign.cadence and campaign.cadence.status in {"ACTIVE", "RUNNING"}:
+        raise HTTPException(409, "Pause or cancel the scheduled cadence before starting a manual Outlook batch.")
     if campaign.channel != "EMAIL":
         raise HTTPException(409, "Email sending is disabled for calling campaigns.")
     if not campaign.contacts or len(campaign.contacts) > settings.max_campaign_contacts:
@@ -1108,6 +1112,9 @@ async def update_campaign(campaign_id: str, body: CampaignUpdate, request: Reque
     if body.status is not None:
         campaign.status = body.status
         campaign.archived_at = datetime.now(timezone.utc) if body.status == "ARCHIVED" else None
+        if body.status == "ARCHIVED" and campaign.cadence and campaign.cadence.status == "ACTIVE":
+            campaign.cadence.status = "PAUSED"
+            campaign.cadence.next_run_at = None
     campaign.updated_at = datetime.now(timezone.utc)
     _audit(db, user, campaign, "CAMPAIGN_UPDATED", {
         "name_changed": body.name is not None, "contacts_changed": body.contact_ids is not None,
