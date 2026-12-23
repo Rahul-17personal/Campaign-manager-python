@@ -210,7 +210,7 @@ async def account_filter_options(request: Request, country: str = "", db: Sessio
             result[option_key] = []
     return result
 @router.get("/api/contacts/search")
-async def contacts_search(request: Request, account_ids: str = "", account_id: str = "", search: str = "", limit: int = Query(100, ge=1, le=200), next_records_url: str = "", db: Session = Depends(get_db)):
+async def contacts_search(request: Request, account_ids: str = "", account_id: str = "", search: str = "", lookback_days: int = Query(90, ge=1, le=3650), limit: int = Query(100, ge=1, le=200), next_records_url: str = "", db: Session = Depends(get_db)):
     user = require_user(request, db)
     sf = SalesforceClient(user, db)
     if next_records_url:
@@ -276,7 +276,7 @@ async def contacts_search(request: Request, account_ids: str = "", account_id: s
     rows = result.get("records", [])
     contact_ids = [row.get("Id") for row in rows if row.get("Id")]
     try:
-        engagement = await calculate_engagement(sf, contact_ids, settings.engagement_lookback_days)
+        engagement = await calculate_engagement(sf, contact_ids, lookback_days)
     except Exception as exc:
         raise HTTPException(502, "Recent Salesforce engagement could not be verified; contact discovery is blocked to avoid unsafe selection. " + str(exc))
 
@@ -300,7 +300,7 @@ async def contacts_search(request: Request, account_ids: str = "", account_id: s
             "task_engaged": bool(activity.get("task_engaged")), "last_task_activity_at": activity.get("last_task_at"),
             "engaged": bool(activity.get("email_engaged") or activity.get("call_engaged") or activity.get("task_engaged")),
         })
-    return {"total_size": result.get("totalSize", len(output)), "records": output, "next_records_url": result.get("nextRecordsUrl"), "lookback_days": settings.engagement_lookback_days}
+    return {"total_size": result.get("totalSize", len(output)), "records": output, "next_records_url": result.get("nextRecordsUrl"), "lookback_days": lookback_days}
 
 @router.post("/api/campaigns")
 async def create_campaign(body: CampaignCreate, request: Request, db: Session = Depends(get_db)):
