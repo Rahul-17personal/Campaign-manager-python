@@ -403,6 +403,8 @@ async def contacts_search(request: Request, account_ids: str = "", account_id: s
         }
         selected_account_fields = []
         for field_name in account_map.values():
+            if not field_name:
+                continue
             field_name = valid_field(field_name)
             if field_name in account_readable and field_name not in selected_account_fields:
                 selected_account_fields.append(field_name)
