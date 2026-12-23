@@ -52,7 +52,7 @@ class EmailSend(BaseModel):
     @classmethod
     def validate_addresses(cls, values):
         import re
-        if any(not re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", item.strip()) for item in values):
+        if any(not re.fullmatch(r"^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", item.strip()) for item in values):
             raise ValueError("CC and BCC entries must be valid email addresses.")
         return [item.strip() for item in values]
 
