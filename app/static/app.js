@@ -363,17 +363,24 @@ async function loadCampaignMetadata() {
     const fields = campaignMetadata.fields || {};
     populateSelect("sf-campaign-type", fields.Type, "Select campaign type");
     populateSelect("sf-campaign-status", fields.Status, "Select campaign status");
-    populateSelect("sf-parent-campaign", {available: fields.ParentId?.available, picklist_values: (campaignMetadata.parent_campaigns || []).map((item) => ({label: item.name, value: item.id}))}, "No parent campaign");
+    const parentSelect = byId("sf-parent-campaign");
+    if (parentSelect) {
+      parentSelect.replaceChildren(new Option("No parent campaign", ""));
+      for (const item of campaignMetadata.parent_campaigns || []) parentSelect.add(new Option(item.name, item.id));
+      parentSelect.disabled = !fields.ParentId?.available;
+    }
     populateSelect("sf-campaign-currency", fields.CurrencyIsoCode, "Use Salesforce default currency");
-    populateSelect("sf-campaign-member-record-type", fields.CampaignMemberRecordTypeId, "Default member type");
-    if (!fields.ParentId?.available) {
-      const parentSelect = byId("sf-parent-campaign");
-      if (parentSelect) parentSelect.disabled = true;
-    } else {
-      const parentSelect = byId("sf-parent-campaign");
-      if (parentSelect) {
-        parentSelect.replaceChildren(new Option("No parent campaign", ""));
-        for (const item of campaignMetadata.parent_campaigns || []) parentSelect.add(new Option(item.name, item.id));
+    const memberTypeSelect = byId("sf-campaign-member-record-type");
+    if (memberTypeSelect) {
+      memberTypeSelect.replaceChildren(new Option("Default member type", ""));
+      for (const item of campaignMetadata.campaign_member_record_types || []) memberTypeSelect.add(new Option(item.name, item.id));
+      memberTypeSelect.disabled = !fields.CampaignMemberRecordTypeId?.available || !(campaignMetadata.campaign_member_record_types || []).length;
+    }
+    for (const [fieldName, elementId] of [["BudgetedCost", "sf-budgeted-cost"], ["ActualCost", "sf-actual-cost"], ["ExpectedResponse", "sf-expected-response"], ["ExpectedRevenue", "sf-expected-revenue"], ["NumberSent", "sf-number-sent"], ["StartDate", "sf-campaign-start-date"], ["EndDate", "sf-campaign-end-date"], ["Description", "sf-campaign-description"]]) {
+      const control = byId(elementId);
+      if (control && fields[fieldName] && !fields[fieldName].available) {
+        control.disabled = true;
+        control.title = "This Salesforce field is not createable for the connected user.";
       }
     }
     const active = byId("sf-campaign-active");
