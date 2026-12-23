@@ -1,7 +1,8 @@
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from app.config import settings
 from app.salesforce import SalesforceClient, soql_in, valid_field
+from app.engagement import calculate_engagement
 
 def is_valid_email(value: str) -> bool:
     candidate = (value or "").strip()
@@ -49,7 +50,8 @@ async def validate_contacts(sf: SalesforceClient, contact_ids: list[str], channe
         try:
             account_describe = await sf.describe("Account")
             account_readable = {field["name"] for field in account_describe.get("fields", [])}
-            account_select = ["Id"] + [name for name in ["Name", "Industry"] if name in account_readable]
+            industry_field = settings.sf_account_industry_field
+            account_select = ["Id"] + [name for name in ["Name", industry_field] if name in account_readable]
             for offset in range(0, len(account_ids), 100):
                 rows = await sf.query_all(
                     "SELECT " + ", ".join(account_select) + " FROM Account WHERE Id IN " + soql_in(account_ids[offset:offset+100]),
@@ -58,7 +60,7 @@ async def validate_contacts(sf: SalesforceClient, contact_ids: list[str], channe
                 account_context.update({
                     row["Id"]: {
                         "account_name": row.get("Name"),
-                        "account_industry": row.get("Industry"),
+                        "account_industry": row.get(industry_field),
                     }
                     for row in rows
                 })
@@ -66,17 +68,7 @@ async def validate_contacts(sf: SalesforceClient, contact_ids: list[str], channe
             # Account labels improve personalization but do not alter eligibility.
             account_context = {}
 
-    engaged_ids = set()
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
-    literal_ids = soql_in(contact_ids)
-    tasks = await sf.query_all(f"SELECT Id, WhoId, ActivityDate, CreatedDate FROM Task WHERE WhoId IN {literal_ids} AND ActivityDate >= {cutoff}", 5000)
-    engaged_ids.update(str(row["WhoId"]) for row in tasks if row.get("WhoId"))
-    try:
-        emails = await sf.query_all(f"SELECT Id, RelationId, MessageDate FROM EmailMessage WHERE RelationId IN {literal_ids} AND MessageDate >= {cutoff}", 5000)
-        engaged_ids.update(str(row["RelationId"]) for row in emails if row.get("RelationId"))
-    except RuntimeError:
-        # EmailMessage may be unavailable to a profile; Task activity is still checked.
-        pass
+    engagement = await calculate_engagement(sf, contact_ids, days)
 
     eligible, excluded = [], []
     for contact_id in contact_ids:
@@ -97,7 +89,9 @@ async def validate_contacts(sf: SalesforceClient, contact_ids: list[str], channe
                 reasons.append("Missing mobile phone number.")
             if row.get(names["dnc"]) is not False:
                 reasons.append("Do Not Call is true or could not be verified.")
-        if contact_id in engaged_ids:
+        activity = engagement.get(contact_id, {})
+        is_engaged = bool(activity.get("email_engaged") or activity.get("call_engaged") or activity.get("task_engaged"))
+        if is_engaged:
             reasons.append(f"Contact has logged Salesforce activity within the last {days} days.")
         item = {
             "salesforce_contact_id":contact_id,"salesforce_account_id":row.get(names["account"]),
@@ -106,6 +100,12 @@ async def validate_contacts(sf: SalesforceClient, contact_ids: list[str], channe
             "mobile_phone":mobile or None,
             "account_name": (account_context.get(str(row.get(names["account"]))) or {}).get("account_name"),
             "account_industry": (account_context.get(str(row.get(names["account"]))) or {}).get("account_industry"),
+            "email_engaged": bool(activity.get("email_engaged")),
+            "last_email_activity_at": activity.get("last_email_at"),
+            "call_engaged": bool(activity.get("call_engaged")),
+            "last_call_activity_at": activity.get("last_call_at"),
+            "task_engaged": bool(activity.get("task_engaged")),
+            "last_task_activity_at": activity.get("last_task_at"),
         }
         if reasons:
             excluded.append({"id":contact_id,"name":row.get(names["name"]) or "Unnamed contact","reasons":reasons})
