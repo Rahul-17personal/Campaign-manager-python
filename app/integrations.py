@@ -21,6 +21,15 @@ async def send_power_automate(payload: dict) -> dict:
         raise RuntimeError(data.get("error") or data.get("message") or "Power Automate did not confirm the action.")
     return data
 
+async def verify_power_automate() -> dict:
+    result = await send_power_automate({"action": "verify"})
+    if result.get("connected") is not True:
+        raise RuntimeError("Power Automate did not confirm an active Outlook connection.")
+    sender = result.get("senderEmail")
+    if not isinstance(sender, str) or "@" not in sender:
+        raise RuntimeError("Power Automate verification did not return a valid senderEmail.")
+    return {"sender_email": sender, "display_name": result.get("displayName") or sender}
+
 class ReplyClient:
     def __init__(self):
         self.base = settings.reply_io_api_base_url.rstrip("/")
