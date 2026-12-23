@@ -8,6 +8,7 @@ from app.db import SessionLocal
 from app.models import ActivityEvent, Campaign, CampaignContact, User
 from app.integrations import verify_orum_signature
 from app.reply_sync import ingest_reply_activity
+from app.orum_sync import parse_orum_call, create_or_reuse_orum_task
 
 router = APIRouter()
 
@@ -24,43 +25,50 @@ async def orum_webhook(request: Request):
         payload = json.loads(raw)
     except ValueError:
         raise HTTPException(400, "Invalid JSON payload.")
-    event = payload.get("event") or payload.get("type")
-    if event != "call-disposition-added":
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "Orum payload must be a JSON object.")
+    try:
+        call = parse_orum_call(payload)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    if call is None:
         return {"received": True, "ignored": True}
-    def get(*keys):
-        for key in keys:
-            if payload.get(key) not in (None, ""):
-                return payload[key]
-        for value in payload.values():
-            if isinstance(value, dict):
-                for key in keys:
-                    if value.get(key) not in (None, ""):
-                        return value[key]
-        return None
-    campaign_id = get("CampaignManagerCampaignId", "Campaign Manager Campaign ID", "campaignManagerCampaignId")
-    contact_id = get("SalesforceContactId", "Salesforce Contact ID", "salesforceContactId")
-    if not campaign_id or not contact_id:
-        raise HTTPException(422, "Orum event is missing campaign/contact correlation IDs.")
-    event_id = str(get("eventId", "id") or hashlib.sha256(raw).hexdigest())
     with SessionLocal() as db:
-        campaign = db.get(Campaign, str(campaign_id))
+        campaign = db.get(Campaign, call["campaign_id"])
         if not campaign or campaign.channel != "CALL":
             raise HTTPException(404, "Calling campaign not found.")
-        contact = db.query(CampaignContact).filter_by(campaign_id=campaign.id, salesforce_contact_id=str(contact_id)).one_or_none()
+        if call.get("salesforce_campaign_id") and campaign.salesforce_campaign_id and call["salesforce_campaign_id"] != campaign.salesforce_campaign_id:
+            raise HTTPException(409, "Orum Salesforce Campaign ID does not match the saved campaign.")
+        contact = db.query(CampaignContact).filter_by(campaign_id=campaign.id, salesforce_contact_id=call["contact_id"]).one_or_none()
         if not contact:
-            raise HTTPException(409, "Contact is not in this calling campaign.")
+            raise HTTPException(409, "Contact is not a member of the referenced calling campaign.")
+        if call.get("mobile_phone") and contact.mobile_phone and "".join(ch for ch in call["mobile_phone"] if ch.isdigit()) != "".join(ch for ch in contact.mobile_phone if ch.isdigit()):
+            raise HTTPException(409, "Phone number in the Orum event does not match the saved Salesforce MobilePhone.")
+        if not call.get("account_id"):
+            call["account_id"] = contact.salesforce_account_id
         owner = db.get(User, campaign.user_id)
-        activity = ActivityEvent(user_id=owner.id, campaign_id=campaign.id, provider="ORUM", external_id=event_id, salesforce_contact_id=str(contact_id), event_type=str(get("disposition") or "call_disposition"), payload=payload, sync_status="PENDING")
-        db.add(activity)
-        try:
+        if owner is None:
+            raise HTTPException(409, "Salesforce campaign owner no longer exists.")
+        activity = db.query(ActivityEvent).filter_by(provider="ORUM", external_id=call["event_key"]).one_or_none()
+        if activity and activity.sync_status == "SYNCED":
+            return {"received": True, "duplicate": True, "salesforce_task_id": activity.salesforce_task_id}
+        if activity is None:
+            activity = ActivityEvent(user_id=owner.id, campaign_id=campaign.id, provider="ORUM", external_id=call["event_key"], salesforce_contact_id=call["contact_id"], event_type="call_disposition", event_at=call["occurred_at"], payload=payload, sync_status="PENDING")
+            db.add(activity)
             db.commit()
-        except IntegrityError:
-            db.rollback()
-            return {"received": True, "duplicate": True}
-        contact.call_status = "COMPLETED"
-        db.commit()
-    return {"received": True, "campaign_id": str(campaign_id), "contact_id": str(contact_id), "sync_status": "PENDING"}
-
+        try:
+            task_id, created = await create_or_reuse_orum_task(SalesforceClient(owner, db), campaign, call)
+            activity.salesforce_contact_id = call["contact_id"]
+            activity.salesforce_task_id = task_id
+            activity.sync_status = "SYNCED"
+            contact.call_status = "COMPLETED"
+            db.commit()
+        except Exception as exc:
+            activity.sync_status = "FAILED"
+            activity.payload = {**payload, "_sync_error": str(exc)[:1000]}
+            db.commit()
+            raise HTTPException(502, "Orum event was received but Salesforce Task synchronization failed: " + str(exc))
+    return {"received": True, "campaign_id": campaign.id, "contact_id": call["contact_id"], "salesforce_task_id": task_id, "task_created": created, "sync_status": "SYNCED"}
 @router.post("/webhooks/reply/{secret}")
 async def reply_webhook(secret: str, request: Request):
     configured_secret = settings.reply_io_webhook_secret.strip()
