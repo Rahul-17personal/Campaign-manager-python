@@ -183,4 +183,4 @@ pytest -q
 
 Live checks are opt-in. Set RUN_LIVE_INTEGRATION_TESTS=1 and provide the test-only credentials/environment values used by `tests/integration/test_live_services.py`. These checks only verify a Salesforce REST read, the Power Automate verification action, Reply.io identity and an authenticated Orum webhook probe. They do not send email or create Salesforce Tasks.
 
-CI skips provider checks when their credentials are not configured. A skipped live test is not evidence of a working provider integration. Complete a supervised end-to-end sandbox test for each provider before enabling live outreach.
+CI skips provider checks when their credentials are not configured. A skipped live test is not evidence of a working provider integration. See [docs/INTEGRATION_TESTS.md](docs/INTEGRATION_TESTS.md) for the exact safe coverage, GitHub Secrets/Variables and supervised sandbox steps. Complete an end-to-end sandbox test for each provider before enabling live outreach.
