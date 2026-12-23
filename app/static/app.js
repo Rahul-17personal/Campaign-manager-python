@@ -2,61 +2,565 @@ async function jsonFetch(url, options={}){const response=await fetch(url,{header
 const byId=id=>document.getElementById(id), selectedAccountIds=new Set(), selectedContactIds=new Set();
 let accountCursor=null,contactCursor=null,accountTotal=0,contactTotal=0,activeCampaignId=null,autoSelectedInitialContacts=false,lookbackDays=90;
 function setMessage(id,message,error=false){const el=byId(id);if(el){el.textContent=message||"";el.classList.toggle("error",error);}}
-function accountFilters(){return {industry:byId("industry")?.value||"",industry_group:byId("industry-group")?.value||"",team:byId("team")?.value||"",campaign_type:byId("campaign-type")?.value||"",country:byId("country")?.value||"",state:byId("state")?.value||"",time_zone:byId("time-zone")?.value||"",hq_region:byId("hq-region")?.value||""};}
-function accountSummary(){
- if(byId("account-summary"))byId("account-summary").textContent=accountTotal+" matching account(s) · "+selectedAccountIds.size+" selected";
- if(byId("selected-account-count"))byId("selected-account-count").textContent=String(selectedAccountIds.size);
- if(byId("load-contacts"))byId("load-contacts").disabled=selectedAccountIds.size===0;
- if(byId("account-selection-note"))byId("account-selection-note").textContent=selectedAccountIds.size+" account(s) selected. Load their contacts to continue.";
+
+const INDUSTRY_GROUPS = ["Consumer/EdTech/Retail", "Industrial & Energy", "BFSI", "HCLS", "Other"];
+const INDUSTRY_GROUP_MAP = {
+  "Consumer/EdTech/Retail": ["Education","Retail","Apparel","Hospitality","Hospitality/Tourism","Restaurants","Food & Beverage","Food & Beverages","Media","Media & Entertainment","Entertainment","Sports"],
+  "Industrial & Energy": ["Manufacturing","Engineering","Construction","Chemicals","Machinery","Automotive","Building Materials","Electrical & Electronic Manufacturing","Electronics","Energy","Oil & Energy","Utilities"],
+  "BFSI": ["Banking","Banking & Financial Services","Finance","Insurance"],
+  "HCLS": ["Healthcare","Biotechnology"],
+};
+let multiSelects = {};
+let openMultiSelect = null;
+let dependentFilterOptions = {countries: [], industries: [], states: [], timeZones: [], hqRegions: []};
+let loadedAccountRows = [];
+let accountMetricsJobId = null;
+let accountMetricsStatus = "idle";
+let accountMetricsSummary = null;
+let metricsPollGeneration = 0;
+let accountListFilters = {
+  search: "", states: [], timeZones: [], hqRegions: [],
+  minContacts: "", maxContacts: "",
+  minEngaged: "", maxEngaged: "",
+  minNotEngaged: "", maxNotEngaged: "",
+  sortBy: "not-engaged-desc",
+};
+
+function createMultiSelect(key, containerId, label, placeholder) {
+  const host = byId(containerId);
+  if (!host) return;
+  const state = {key, label, placeholder, options: [], selected: [], query: "", open: false};
+  multiSelects[key] = state;
+  host.replaceChildren();
+
+  const field = document.createElement("div");
+  field.className = "multi-select-field";
+  const labelNode = document.createElement("span");
+  labelNode.className = "multi-select-label";
+  labelNode.textContent = label;
+  const control = document.createElement("div");
+  control.className = "multi-select-control";
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "multi-select-trigger";
+  trigger.setAttribute("aria-expanded", "false");
+  const summary = document.createElement("span");
+  summary.className = "multi-select-summary";
+  const chevron = document.createElement("span");
+  chevron.className = "multi-select-chevron";
+  chevron.textContent = "⌄";
+  trigger.append(summary, chevron);
+
+  const menu = document.createElement("div");
+  menu.className = "multi-select-menu";
+  menu.hidden = true;
+  const search = document.createElement("input");
+  search.type = "search";
+  search.className = "multi-select-search";
+  search.placeholder = "Search " + label.toLowerCase() + "…";
+  const selectAll = document.createElement("label");
+  selectAll.className = "multi-select-select-all";
+  const selectAllBox = document.createElement("input");
+  selectAllBox.type = "checkbox";
+  const selectAllText = document.createElement("span");
+  selectAllText.textContent = "Select all shown";
+  const selectAllCount = document.createElement("small");
+  selectAll.append(selectAllBox, selectAllText, selectAllCount);
+  const optionsList = document.createElement("div");
+  optionsList.className = "multi-select-options";
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.className = "multi-select-clear";
+  clear.textContent = "Clear selection";
+  menu.append(search, selectAll, optionsList, clear);
+  control.append(trigger, menu);
+  const hint = document.createElement("small");
+  hint.className = "multi-select-hint";
+  field.append(labelNode, control, hint);
+  host.appendChild(field);
+
+  function matches() {
+    const query = state.query.trim().toLowerCase();
+    return state.options.filter(option => !query || option.toLowerCase().includes(query));
+  }
+  function drawOptions() {
+    const filtered = matches();
+    const selectedFiltered = filtered.filter(option => state.selected.includes(option)).length;
+    selectAllBox.checked = filtered.length > 0 && selectedFiltered === filtered.length;
+    selectAllBox.indeterminate = selectedFiltered > 0 && selectedFiltered < filtered.length;
+    selectAllBox.disabled = filtered.length === 0;
+    selectAllCount.textContent = selectedFiltered + "/" + filtered.length;
+    optionsList.replaceChildren();
+    if (!filtered.length) {
+      const empty = document.createElement("div");
+      empty.className = "multi-select-empty";
+      empty.textContent = "No matches found";
+      optionsList.appendChild(empty);
+    } else {
+      filtered.forEach(option => {
+        const row = document.createElement("label");
+        row.className = "multi-select-option";
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.checked = state.selected.includes(option);
+        const text = document.createElement("span");
+        text.textContent = option;
+        row.append(box, text);
+        box.addEventListener("change", () => {
+          state.selected = box.checked
+            ? [...state.selected, option]
+            : state.selected.filter(value => value !== option);
+          updateSummary();
+          drawOptions();
+          onMultiSelectChanged(key);
+        });
+        optionsList.appendChild(row);
+      });
+    }
+  }
+  function updateSummary() {
+    const allSelected = state.options.length > 0 && state.selected.length === state.options.length;
+    summary.textContent = allSelected ? placeholder : state.selected.length === 0
+      ? placeholder : state.selected.length === 1 ? state.selected[0] : state.selected.length + " selected";
+    summary.classList.toggle("selected", state.selected.length > 0 && !allSelected);
+    hint.textContent = state.selected.length === 0 || allSelected
+      ? "No filter applied"
+      : state.selected.length + (state.selected.length === 1 ? " selected" : " selected");
+    trigger.setAttribute("aria-expanded", String(state.open));
+    menu.hidden = !state.open;
+    control.classList.toggle("open", state.open);
+    drawOptions();
+  }
+  trigger.addEventListener("click", () => {
+    const shouldOpen = !state.open;
+    Object.values(multiSelects).forEach(item => { item.open = false; });
+    openMultiSelect = shouldOpen ? key : null;
+    state.open = shouldOpen;
+    Object.values(multiSelects).forEach(item => {
+      if (item.key !== key) item.hostUpdate?.();
+    });
+    updateSummary();
+    if (shouldOpen) setTimeout(() => search.focus(), 0);
+  });
+  search.addEventListener("input", () => { state.query = search.value; drawOptions(); });
+  selectAllBox.addEventListener("change", () => {
+    const filtered = matches();
+    if (selectAllBox.checked) {
+      state.selected = [...new Set([...state.selected, ...filtered])];
+    } else {
+      const remove = new Set(filtered);
+      state.selected = state.selected.filter(option => !remove.has(option));
+    }
+    updateSummary();
+    onMultiSelectChanged(key);
+  });
+  clear.addEventListener("click", () => {
+    state.selected = [];
+    search.value = "";
+    state.query = "";
+    updateSummary();
+    onMultiSelectChanged(key);
+  });
+  state.hostUpdate = updateSummary;
+  state.setOptions = values => {
+    state.options = [...new Set((values || []).filter(value => typeof value === "string" && value.trim()).map(value => value.trim()))].sort((a,b)=>a.localeCompare(b));
+    state.selected = state.selected.filter(value => state.options.includes(value));
+    updateSummary();
+  };
+  state.setSelected = values => {
+    state.selected = [...new Set((values || []).filter(value => state.options.includes(value)))];
+    updateSummary();
+  };
+  state.clear = () => {state.selected=[];state.query="";search.value="";updateSummary();};
+  updateSummary();
 }
-let loadedAccountRows=[];
-function applyAccountListFilters(){
- const search=(byId("account-search")?.value||"").trim().toLowerCase();
- const state=(byId("state-list-filter")?.value||"").trim().toLowerCase();
- const zone=(byId("time-zone-list-filter")?.value||"").trim().toLowerCase();
- const hq=(byId("hq-region-list-filter")?.value||"").trim().toLowerCase();
- let visible=0;
- document.querySelectorAll("#account-rows tr[data-account-id]").forEach(row=>{
-   const match=(!search||row.dataset.search.includes(search))&&(!state||row.dataset.state.includes(state))&&(!zone||row.dataset.zone.includes(zone))&&(!hq||row.dataset.hq.includes(hq));
-   row.hidden=!match;if(match)visible++;
- });
- if(byId("account-filter-summary"))byId("account-filter-summary").textContent=visible+" visible account(s) on this page";
+
+function selectedValues(key) { return multiSelects[key]?.selected || []; }
+function setSelectedValues(key, values) { multiSelects[key]?.setSelected(values); }
+function setOptions(key, values) { multiSelects[key]?.setOptions(values); }
+
+function onMultiSelectChanged(key) {
+  if (key === "countries") {
+    ["states", "timeZones", "hqRegions"].forEach(name => {
+      accountListFilters[name] = [];
+      multiSelects[name]?.clear();
+    });
+    loadFilterOptions();
+  }
+  if (key === "states" || key === "timeZones" || key === "hqRegions") {
+    accountListFilters[key] = selectedValues(key);
+    applyAccountListFilters();
+  }
 }
-function renderAccount(row){
- const tr=document.createElement("tr");tr.dataset.accountId=row.id;
- tr.dataset.search=[row.name,row.industry,row.industry_group,row.country,row.state,row.time_zone,row.hq_region].filter(Boolean).join(" ").toLowerCase();
- tr.dataset.state=String(row.state||"").toLowerCase();tr.dataset.zone=String(row.time_zone||"").toLowerCase();tr.dataset.hq=String(row.hq_region||"").toLowerCase();
- const td=document.createElement("td"),check=document.createElement("input");check.type="checkbox";check.checked=selectedAccountIds.has(row.id);check.setAttribute("aria-label","Select "+(row.name||"account"));
- check.addEventListener("change",()=>{if(check.checked)selectedAccountIds.add(row.id);else selectedAccountIds.delete(row.id);accountSummary();});
- td.appendChild(check);tr.appendChild(td);
- for(const value of [row.name,row.industry,row.industry_group,row.country,row.state,row.time_zone,row.hq_region,row.contact_count]){
-   const cell=document.createElement("td");cell.textContent=value||"—";tr.appendChild(cell);
- }
- return tr;
+
+function initDiscoveryMultiSelects() {
+  createMultiSelect("countries", "filter-country", "Country", "All countries");
+  createMultiSelect("industryGroups", "filter-industry-groups", "Industry groups", "All industry groups");
+  createMultiSelect("industries", "filter-industries", "Individual industries", "All industries");
+  createMultiSelect("states", "account-state-filter", "State", "All states");
+  createMultiSelect("timeZones", "account-time-zone-filter", "Time zone", "All time zones");
+  createMultiSelect("hqRegions", "account-hq-region-filter", "Account HQ region", "All HQ regions");
+  setOptions("industryGroups", INDUSTRY_GROUPS);
+  document.addEventListener("pointerdown", event => {
+    if (!openMultiSelect) return;
+    const openState = multiSelects[openMultiSelect];
+    const targetHost = openState && byId({
+      countries:"filter-country", industryGroups:"filter-industry-groups", industries:"filter-industries",
+      states:"account-state-filter", timeZones:"account-time-zone-filter", hqRegions:"account-hq-region-filter"
+    }[openMultiSelect]);
+    if (targetHost && !targetHost.contains(event.target)) {
+      openState.open = false;
+      openMultiSelect = null;
+      openState.hostUpdate?.();
+    }
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && openMultiSelect) {
+      const state = multiSelects[openMultiSelect];
+      state.open = false;
+      openMultiSelect = null;
+      state.hostUpdate?.();
+    }
+  });
 }
-async function loadFilterOptions(){if(!byId("country"))return;try{const result=await jsonFetch("/api/accounts/filter-options?country="+encodeURIComponent(byId("country")?.value||""));const ids={industries:"industries-list",industry_groups:"industry-groups-list",teams:"teams-list",campaign_types:"campaign-types-list",countries:"countries-list",states:"states-list",time_zones:"time-zones-list",hq_regions:"hq-regions-list"};for(const [key,id] of Object.entries(ids)){const list=byId(id);if(!list)continue;list.replaceChildren();for(const value of result[key]||[]){const option=document.createElement("option");option.value=value;list.appendChild(option);}}}catch(error){setMessage("discovery-message","Filter suggestions unavailable: "+error.message,true);}}
-async function loadAccounts(next=false){
- const button=byId("search-accounts"),rows=byId("account-rows");if(!rows)return;
- if(!next){rows.innerHTML="";selectedAccountIds.clear();accountCursor=null;accountTotal=0;loadedAccountRows=[];}
- button.disabled=true;button.textContent="Searching…";setMessage("discovery-message","");
- try{
-  const params=new URLSearchParams(next?{next_records_url:accountCursor||""}:{...accountFilters(),sort_by:byId("account-sort-by")?.value||"name",sort_order:byId("account-sort-order")?.value||"ASC"});
-  const data=await jsonFetch("/api/accounts/overview?"+params);if(!next)accountTotal=data.total_size||0;
-  loadedAccountRows.push(...(data.records||[]));
-  for(const account of data.records||[])rows.appendChild(renderAccount(account));
-  if(!rows.children.length)rows.innerHTML='<tr><td colspan="9" class="empty">No matching accounts.</td></tr>';
-  accountCursor=data.next_records_url||null;byId("load-more-accounts").hidden=!accountCursor;byId("select-all-accounts").checked=false;
-  accountSummary();applyAccountListFilters();await loadFilterOptions();updateAudienceMetrics();
- }catch(error){setMessage("discovery-message",error.message,true);}
- finally{button.disabled=false;button.textContent="Find accounts";}
+
+function industryValuesFromGroups() {
+  const chosenGroups = selectedValues("industryGroups");
+  const mapped = chosenGroups.flatMap(group => INDUSTRY_GROUP_MAP[group] || []);
+  return [...new Set([...mapped, ...selectedValues("industries")])];
 }
-byId("search-accounts")?.addEventListener("click",()=>loadAccounts(false));
-byId("account-sort-by")?.addEventListener("change",()=>loadAccounts(false));
-byId("account-sort-order")?.addEventListener("change",()=>loadAccounts(false));
-byId("load-more-accounts")?.addEventListener("click",()=>loadAccounts(true));
-byId("country")?.addEventListener("change",loadFilterOptions);
-["account-search","state-list-filter","time-zone-list-filter","hq-region-list-filter"].forEach(id=>byId(id)?.addEventListener("input",applyAccountListFilters));
-byId("clear-account-filters")?.addEventListener("click",()=>{["account-search","state-list-filter","time-zone-list-filter","hq-region-list-filter"].forEach(id=>{if(byId(id))byId(id).value="";});applyAccountListFilters();});
+
+function accountFilters() {
+  return {
+    industry: industryValuesFromGroups().join(","),
+    industry_group: "",
+    team: byId("team")?.value || "",
+    campaign_type: byId("campaign-type")?.value || "",
+    country: selectedValues("countries").join(","),
+    state: "",
+    time_zone: "",
+    hq_region: "",
+  };
+}
+
+function accountSummary() {
+  if (byId("account-summary")) byId("account-summary").textContent =
+    accountTotal.toLocaleString() + " matching account(s) · " + selectedAccountIds.size + " selected";
+  if (byId("selected-account-count")) byId("selected-account-count").textContent = String(selectedAccountIds.size);
+  if (byId("load-contacts")) byId("load-contacts").disabled = selectedAccountIds.size === 0;
+  if (byId("account-selection-note")) byId("account-selection-note").textContent =
+    selectedAccountIds.size + " account(s) selected. Selection is retained when you refine the table filters.";
+}
+
+function numericRangePass(value, minText, maxText) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return !minText && !maxText;
+  const min = minText === "" ? null : Number(minText);
+  const max = maxText === "" ? null : Number(maxText);
+  if (min !== null && Number.isFinite(min) && Number(value) < min) return false;
+  if (max !== null && Number.isFinite(max) && Number(value) > max) return false;
+  return true;
+}
+
+function currentVisibleAccounts() {
+  const term = accountListFilters.search.trim().toLowerCase();
+  let rows = loadedAccountRows.filter(row => {
+    if (term && ![row.name,row.industry,row.country,row.state,row.time_zone,row.hq_region].some(value => String(value || "").toLowerCase().includes(term))) return false;
+    if (accountListFilters.states.length && !accountListFilters.states.includes(row.state)) return false;
+    if (accountListFilters.timeZones.length && !accountListFilters.timeZones.includes(row.time_zone)) return false;
+    if (accountListFilters.hqRegions.length && !accountListFilters.hqRegions.includes(row.hq_region)) return false;
+    if (!numericRangePass(row.contact_count, accountListFilters.minContacts, accountListFilters.maxContacts)) return false;
+    if (!numericRangePass(row.engaged_contact_count, accountListFilters.minEngaged, accountListFilters.maxEngaged)) return false;
+    if (!numericRangePass(row.not_engaged_contact_count, accountListFilters.minNotEngaged, accountListFilters.maxNotEngaged)) return false;
+    return true;
+  });
+  const sortValue = row => {
+    if (accountListFilters.sortBy.startsWith("contacts")) return Number(row.contact_count ?? -1);
+    if (accountListFilters.sortBy.startsWith("engaged")) return Number(row.engaged_contact_count ?? -1);
+    if (accountListFilters.sortBy.startsWith("not-engaged")) return Number(row.not_engaged_contact_count ?? -1);
+    return 0;
+  };
+  rows = [...rows].sort((a,b) => {
+    if (accountListFilters.sortBy === "name") return String(a.name || "").localeCompare(String(b.name || ""));
+    const diff = sortValue(a) - sortValue(b);
+    return accountListFilters.sortBy.endsWith("-asc") ? diff || String(a.name || "").localeCompare(String(b.name || "")) :
+      -diff || String(a.name || "").localeCompare(String(b.name || ""));
+  });
+  return rows;
+}
+
+function renderAccount(row) {
+  const tr = document.createElement("tr");
+  tr.dataset.accountId = row.id;
+  const select = document.createElement("td");
+  const check = document.createElement("input");
+  check.type = "checkbox";
+  check.checked = selectedAccountIds.has(row.id);
+  check.setAttribute("aria-label", "Select " + (row.name || "account"));
+  check.disabled = selectedAccountIds.size >= 50 && !check.checked;
+  check.addEventListener("change", () => {
+    if (check.checked && selectedAccountIds.size >= 50) {
+      check.checked = false;
+      setMessage("discovery-message", "You can select up to 50 Accounts for one contact discovery batch.", true);
+      return;
+    }
+    if (check.checked) selectedAccountIds.add(row.id);
+    else selectedAccountIds.delete(row.id);
+    accountSummary();
+    renderAccountTable();
+  });
+  select.appendChild(check);
+  tr.appendChild(select);
+  const accountName = document.createElement("td");
+  const name = document.createElement("strong");
+  name.className = "account-name";
+  name.textContent = row.name || "Unnamed Account";
+  accountName.appendChild(name);
+  tr.appendChild(accountName);
+  for (const value of [
+    row.industry,
+    [row.country,row.state].filter(Boolean).join(", ") || "—",
+    row.time_zone || "—",
+    row.hq_region || "—",
+    row.contact_count,
+    row.engaged_contact_count,
+    row.not_engaged_contact_count,
+  ]) {
+    const cell = document.createElement("td");
+    cell.textContent = value === null || value === undefined ? "—" : String(value);
+    if (value === row.engaged_contact_count && value !== null && value !== undefined) cell.className = "engaged-count-cell";
+    if (value === row.not_engaged_contact_count && value !== null && value !== undefined) cell.className = "not-engaged-count-cell";
+    tr.appendChild(cell);
+  }
+  return tr;
+}
+
+function renderAccountTable() {
+  const rows = byId("account-rows");
+  if (!rows) return;
+  const visible = currentVisibleAccounts();
+  rows.replaceChildren();
+  visible.forEach(account => rows.appendChild(renderAccount(account)));
+  if (!visible.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 9;
+    cell.className = "empty";
+    cell.textContent = loadedAccountRows.length ? "No Accounts match these filters." : "No matching Accounts.";
+    row.appendChild(cell);
+    rows.appendChild(row);
+  }
+  const selectAll = byId("select-all-accounts");
+  if (selectAll) selectAll.checked = visible.length > 0 && visible.every(account => selectedAccountIds.has(account.id));
+  if (byId("account-filter-summary")) byId("account-filter-summary").textContent =
+    visible.length + " visible of " + loadedAccountRows.length + " loaded · " + accountTotal.toLocaleString() + " matching Accounts";
+  if (byId("account-selection-note")) byId("account-selection-note").textContent =
+    selectedAccountIds.size + " selected · Selection is retained when filters change.";
+}
+
+function updateAccountRangeControls(enabled) {
+  ["min-total-contacts","max-total-contacts","min-engaged-contacts","max-engaged-contacts","min-not-engaged-contacts","max-not-engaged-contacts"].forEach(id => {
+    if (byId(id)) byId(id).disabled = !enabled;
+  });
+  if (byId("account-metrics-status")) {
+    byId("account-metrics-status").textContent = enabled
+      ? "Full-audience engagement is calculated. Use ranges and sorting to prioritise accounts."
+      : "Per-account engagement is being calculated across the full matching Contact audience. Count filters unlock when complete.";
+    byId("account-metrics-status").classList.toggle("complete", enabled);
+  }
+}
+
+function applyAccountListFilters() {
+  accountListFilters.search = byId("account-search")?.value || "";
+  accountListFilters.minContacts = byId("min-total-contacts")?.value || "";
+  accountListFilters.maxContacts = byId("max-total-contacts")?.value || "";
+  accountListFilters.minEngaged = byId("min-engaged-contacts")?.value || "";
+  accountListFilters.maxEngaged = byId("max-engaged-contacts")?.value || "";
+  accountListFilters.minNotEngaged = byId("min-not-engaged-contacts")?.value || "";
+  accountListFilters.maxNotEngaged = byId("max-not-engaged-contacts")?.value || "";
+  accountListFilters.sortBy = byId("account-sort-by")?.value || "not-engaged-desc";
+  accountListFilters.states = selectedValues("states");
+  accountListFilters.timeZones = selectedValues("timeZones");
+  accountListFilters.hqRegions = selectedValues("hqRegions");
+  renderAccountTable();
+}
+
+async function loadFilterOptions() {
+  if (!multiSelects.countries) return;
+  try {
+    const params = new URLSearchParams();
+    selectedValues("countries").forEach(country => params.append("country", country));
+    const result = await jsonFetch("/api/accounts/filter-options" + (params.toString() ? "?" + params.toString() : ""));
+    dependentFilterOptions = {
+      countries: result.countries || [],
+      industries: result.industries || [],
+      states: result.states || [],
+      timeZones: result.time_zones || [],
+      hqRegions: result.hq_regions || [],
+    };
+    setOptions("countries", dependentFilterOptions.countries);
+    setOptions("industries", dependentFilterOptions.industries);
+    setOptions("industryGroups", INDUSTRY_GROUPS);
+    setOptions("states", dependentFilterOptions.states);
+    setOptions("timeZones", dependentFilterOptions.timeZones);
+    setOptions("hqRegions", dependentFilterOptions.hqRegions);
+    if (byId("teams-list")) {
+      byId("teams-list").replaceChildren(...(result.teams || []).map(value => {
+        const option = document.createElement("option"); option.value = value; return option;
+      }));
+    }
+    if (byId("campaign-types-list")) {
+      byId("campaign-types-list").replaceChildren(...(result.campaign_types || []).map(value => {
+        const option = document.createElement("option"); option.value = value; return option;
+      }));
+    }
+  } catch (error) {
+    setMessage("discovery-message", "Filter options unavailable: " + error.message, true);
+  }
+}
+
+function mergeAccountMetrics(summary) {
+  if (!summary) return;
+  accountMetricsSummary = summary;
+  const byAccount = summary.by_account || {};
+  loadedAccountRows = loadedAccountRows.map(row => {
+    const metrics = byAccount[row.id];
+    return metrics ? {
+      ...row,
+      contact_count: metrics.total_contacts,
+      engaged_contact_count: metrics.engaged_contacts,
+      not_engaged_contact_count: metrics.not_engaged_contacts,
+    } : {...row, engaged_contact_count: 0, not_engaged_contact_count: row.contact_count || 0};
+  });
+  updateAudienceMetricsFromSummary(summary);
+  updateAccountRangeControls(true);
+  renderAccountTable();
+}
+
+function updateAudienceMetricsFromSummary(summary) {
+  if (byId("audience-contacts")) byId("audience-contacts").textContent = Number(summary.total_contacts || 0).toLocaleString();
+  if (byId("audience-engaged")) byId("audience-engaged").textContent = Number(summary.engaged || 0).toLocaleString();
+  if (byId("audience-not-engaged")) byId("audience-not-engaged").textContent = Number(summary.not_engaged || 0).toLocaleString();
+  if (byId("audience-email-activity")) byId("audience-email-activity").textContent = Number(summary.email_engaged || 0).toLocaleString();
+  if (byId("audience-call-activity")) byId("audience-call-activity").textContent = Number(summary.call_engaged || 0).toLocaleString();
+  if (byId("audience-other-activity")) byId("audience-other-activity").textContent = Number(summary.task_engaged || 0).toLocaleString();
+}
+
+async function pollAccountMetrics(jobId, generation) {
+  try {
+    const result = await jsonFetch("/api/accounts/metrics?job_id=" + encodeURIComponent(jobId));
+    if (generation !== metricsPollGeneration) return;
+    accountMetricsStatus = result.status;
+    const percent = result.total_contacts ? Math.min(100, Math.round(result.processed_contacts * 100 / result.total_contacts)) : 100;
+    if (byId("account-metrics-status") && result.status !== "completed" && result.status !== "failed") {
+      byId("account-metrics-status").textContent = "Calculating Contact engagement… " + percent + "% (" + Number(result.processed_contacts || 0).toLocaleString() + " / " + Number(result.total_contacts || 0).toLocaleString() + ")";
+    }
+    if (result.status === "completed") {
+      mergeAccountMetrics(result.summary);
+      setMessage("discovery-message", "Account engagement calculation completed. Refine the account list using Min/Max ranges and engagement sorting.");
+      return;
+    }
+    if (result.status === "failed") {
+      updateAccountRangeControls(false);
+      if (byId("account-metrics-status")) byId("account-metrics-status").textContent = "Engagement calculation failed: " + (result.error || "Unknown Salesforce error");
+      return;
+    }
+    setTimeout(() => pollAccountMetrics(jobId, generation), 1600);
+  } catch (error) {
+    if (generation !== metricsPollGeneration) return;
+    if (byId("account-metrics-status")) byId("account-metrics-status").textContent = "Could not refresh engagement progress: " + error.message;
+    setTimeout(() => pollAccountMetrics(jobId, generation), 3000);
+  }
+}
+
+async function loadAccounts(next = false) {
+  const button = byId("search-accounts"), rows = byId("account-rows");
+  if (!rows) return;
+  if (!next) {
+    rows.replaceChildren();
+    selectedAccountIds.clear();
+    accountCursor = null;
+    accountTotal = 0;
+    loadedAccountRows = [];
+    accountMetricsJobId = null;
+    accountMetricsStatus = "idle";
+    accountMetricsSummary = null;
+    metricsPollGeneration += 1;
+    updateAccountRangeControls(false);
+    updateAudienceMetrics();
+  }
+  button.disabled = true;
+  button.textContent = next ? "Loading…" : "Searching…";
+  setMessage("discovery-message", "");
+  try {
+    const values = next ? {next_records_url: accountCursor || "", metrics_job_id: accountMetricsJobId || ""} :
+      {...accountFilters(), sort_by: "name", sort_order: "ASC", lookback_days: String(Number(byId("lookback-days")?.value || 90))};
+    const params = new URLSearchParams(values);
+    const data = await jsonFetch("/api/accounts/overview?" + params.toString());
+    if (!next) {
+      accountTotal = data.total_size || 0;
+      accountMetricsJobId = data.metrics_job_id || null;
+      accountMetricsStatus = data.metrics_status || "running";
+      if (byId("audience-accounts")) byId("audience-accounts").textContent = accountTotal.toLocaleString();
+      if (accountMetricsJobId) {
+        metricsPollGeneration += 1;
+        pollAccountMetrics(accountMetricsJobId, metricsPollGeneration);
+      }
+    }
+    loadedAccountRows.push(...(data.records || []));
+    if (data.metrics_status === "completed" && data.metrics_summary) mergeAccountMetrics(data.metrics_summary);
+    accountCursor = data.next_records_url || null;
+    if (byId("load-more-accounts")) byId("load-more-accounts").hidden = !accountCursor;
+    accountSummary();
+    renderAccountTable();
+    await loadFilterOptions();
+    updateAudienceMetrics();
+  } catch (error) {
+    setMessage("discovery-message", error.message, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Find accounts";
+  }
+}
+byId("search-accounts")?.addEventListener("click", () => loadAccounts(false));
+byId("load-more-accounts")?.addEventListener("click", () => loadAccounts(true));
+byId("account-search")?.addEventListener("input", applyAccountListFilters);
+byId("account-sort-by")?.addEventListener("change", applyAccountListFilters);
+["min-total-contacts","max-total-contacts","min-engaged-contacts","max-engaged-contacts","min-not-engaged-contacts","max-not-engaged-contacts"].forEach(id => {
+  byId(id)?.addEventListener("input", applyAccountListFilters);
+});
+byId("clear-account-filters")?.addEventListener("click", () => {
+  accountListFilters = {...accountListFilters, search:"",states:[],timeZones:[],hqRegions:[],minContacts:"",maxContacts:"",minEngaged:"",maxEngaged:"",minNotEngaged:"",maxNotEngaged:"",sortBy:"not-engaged-desc"};
+  if (byId("account-search")) byId("account-search").value = "";
+  ["min-total-contacts","max-total-contacts","min-engaged-contacts","max-engaged-contacts","min-not-engaged-contacts","max-not-engaged-contacts"].forEach(id => { if(byId(id)) byId(id).value = ""; });
+  ["states","timeZones","hqRegions"].forEach(key => multiSelects[key]?.clear());
+  if (byId("account-sort-by")) byId("account-sort-by").value = "not-engaged-desc";
+  renderAccountTable();
+});
+byId("reset-discovery-filters")?.addEventListener("click", () => {
+  ["team","campaign-type"].forEach(id => { if(byId(id)) byId(id).value = ""; });
+  ["countries","industryGroups","industries","states","timeZones","hqRegions"].forEach(key => multiSelects[key]?.clear());
+  accountListFilters = {search:"",states:[],timeZones:[],hqRegions:[],minContacts:"",maxContacts:"",minEngaged:"",maxEngaged:"",minNotEngaged:"",maxNotEngaged:"",sortBy:"not-engaged-desc"};
+  if (byId("lookback-days")) byId("lookback-days").value = "90";
+  loadFilterOptions();
+});
+byId("select-all-accounts")?.addEventListener("change", event => {
+  const visible = currentVisibleAccounts();
+  const checked = event.target.checked;
+  if (checked && new Set([...selectedAccountIds, ...visible.map(item => item.id)]).size > 50) {
+    event.target.checked = false;
+    setMessage("discovery-message", "You can select up to 50 Accounts. Refine the filter or select fewer Accounts.", true);
+    return;
+  }
+  visible.forEach(account => {
+    const checkbox = document.querySelector('#account-rows tr[data-account-id="' + account.id + '"] input[type=checkbox]');
+    if (checkbox) checkbox.checked = checked;
+    if (checked) selectedAccountIds.add(account.id);
+    else selectedAccountIds.delete(account.id);
+  });
+  accountSummary();
+  renderAccountTable();
+});
+
 byId("prompt-example")?.addEventListener("click",()=>{if(byId("campaign-prompt"))byId("campaign-prompt").value="Technology companies in the US and UK, with no recent engagement in the last 90 days.";});
 byId("reset-discovery-filters")?.addEventListener("click",()=>{["team","campaign-type","country","industry-group","industry","state","time-zone","hq-region"].forEach(id=>{if(byId(id))byId(id).value="";});if(byId("lookback-days"))byId("lookback-days").value="90";loadFilterOptions();});
 byId("select-all-accounts")?.addEventListener("change",event=>{const checked=event.target.checked;document.querySelectorAll("#account-rows tr[data-account-id]:not([hidden])").forEach(row=>{const box=row.querySelector('input[type="checkbox"]');if(box)box.checked=checked;if(checked)selectedAccountIds.add(row.dataset.accountId);else selectedAccountIds.delete(row.dataset.accountId);});accountSummary();});
