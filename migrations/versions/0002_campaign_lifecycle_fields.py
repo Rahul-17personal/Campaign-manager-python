@@ -20,6 +20,7 @@ def upgrade():
         columns = _columns("campaign_contacts")
         for name, column_type in [
             ("salesforce_campaign_member_id", sa.String(30)),
+            ("account_industry", sa.String(255)),
             ("email_sent_at", sa.DateTime(timezone=True)),
             ("call_attempted_at", sa.DateTime(timezone=True)),
             ("call_result", sa.Text()),
