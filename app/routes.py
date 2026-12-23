@@ -603,7 +603,7 @@ def _report_payload(user: User, db: Session, period: str):
         run_query = run_query.filter(CampaignRun.started_at >= cutoff)
     runs = run_query.order_by(CampaignRun.started_at.desc()).all()
 
-    contacts = [contact for campaign in all_campaigns for contact in campaign.contacts]
+    contacts = [contact for campaign in campaigns for contact in campaign.contacts]
     email_accepted = sum(1 for log in sends if log.status == "ACCEPTED")
     email_failed = sum(1 for log in sends if log.status == "FAILED")
     email_unknown = sum(1 for log in sends if log.status in {"UNKNOWN", "SENDING"})
