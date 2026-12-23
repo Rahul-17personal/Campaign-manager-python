@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import httpx
-from sqlalchemy import select, update
+from sqlalchemy import select, update, or_, and_
 from sqlalchemy.exc import IntegrityError
 from app.config import settings
 from app.db import SessionLocal
@@ -53,7 +53,13 @@ def recover_stale_cadences() -> int:
                 EmailSendLog.status == "SENDING",
             )
             if run:
-                pending_logs = pending_logs.filter(EmailSendLog.campaign_run_id == run.id)
+                pending_logs = pending_logs.filter(or_(
+                    EmailSendLog.campaign_run_id == run.id,
+                    and_(
+                        EmailSendLog.campaign_run_id.is_(None),
+                        EmailSendLog.created_at >= run.started_at,
+                    ),
+                ))
             elif cadence.last_run_started_at:
                 pending_logs = pending_logs.filter(EmailSendLog.created_at >= cadence.last_run_started_at)
             pending_logs.update({
