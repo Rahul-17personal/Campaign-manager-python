@@ -18,6 +18,7 @@ from app.eligibility import validate_contacts
 from app.integrations import send_power_automate, verify_power_automate, ReplyClient
 from app.email_utils import sanitize_email_html, personalize_email_text
 from app.salesforce_activities import log_outlook_email_task
+from app.ai import parse_campaign_prompt
 from app.reply_sync import ingest_reply_activity, stable_event_hash
 
 router = APIRouter()
@@ -89,6 +90,20 @@ async def me(request: Request, db: Session = Depends(get_db)):
     if not user: return {"authenticated":False}
     return {"authenticated":True,"name":user.display_name or user.username,"salesforce_user_id":user.salesforce_user_id}
 
+class PromptParseRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=8000)
+
+@router.post("/api/campaigns/parse")
+async def parse_campaign_filters(body: PromptParseRequest, request: Request, db: Session = Depends(get_db)):
+    require_user(request, db)
+    try:
+        return await parse_campaign_prompt(body.prompt)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc))
+    except Exception as exc:
+        raise HTTPException(502, "Campaign prompt parsing failed: " + str(exc))
 @router.get("/api/accounts/overview")
 async def accounts_overview(request: Request, industry: str = "", country: str = "", state: str = "", time_zone: str = "", hq_region: str = "", limit: int = Query(100, ge=1, le=200), next_records_url: str = "", db: Session = Depends(get_db)):
     user = require_user(request, db)
