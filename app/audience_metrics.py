@@ -9,6 +9,8 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from app.db import SessionLocal
+from app.models import User
 from app.salesforce import SalesforceClient, soql_in
 
 _JOBS: dict[str, dict] = {}
@@ -39,7 +41,6 @@ def get_audience_metrics_job(job_id: str, user_id: int) -> dict | None:
 
 def start_audience_metrics_job(
     user_id: int,
-    client: SalesforceClient,
     contact_soql: str,
     total_contacts: int,
     lookback_days: int,
@@ -58,7 +59,7 @@ def start_audience_metrics_job(
         "created_at": time.time(),
     }
     task = asyncio.create_task(
-        _run_job(job_id, client, contact_soql, total_contacts, lookback_days)
+        _run_job(job_id, user_id, contact_soql, total_contacts, lookback_days)
     )
     _TASKS[job_id] = task
     return job_id
@@ -105,13 +106,18 @@ async def _activity_for_batch(client: SalesforceClient, contact_ids: list[str], 
 
 async def _run_job(
     job_id: str,
-    client: SalesforceClient,
+    user_id: int,
     contact_soql: str,
     total_contacts: int,
     lookback_days: int,
 ) -> None:
     job = _JOBS[job_id]
+    db = SessionLocal()
     try:
+        user = db.query(User).filter_by(id=user_id).one_or_none()
+        if user is None:
+            raise RuntimeError("The Salesforce user for this audience metrics job no longer exists.")
+        client = SalesforceClient(user, db)
         job["status"] = "running"
         since = (datetime.now(timezone.utc) - timedelta(days=lookback_days)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         page = await client.query(contact_soql)
@@ -182,4 +188,5 @@ async def _run_job(
         job["status"] = "failed"
         job["error"] = str(exc)[:1500]
     finally:
+        db.close()
         _TASKS.pop(job_id, None)
