@@ -29,11 +29,31 @@ class FakeSalesforceClient:
         raise AssertionError("Unexpected SOQL: " + soql)
 
 
-def test_account_metrics_are_calculated_per_account_and_scoped_to_user():
+class FakeQuery:
+    def filter_by(self, **kwargs):
+        assert kwargs == {"id": 77}
+        return self
+
+    def one_or_none(self):
+        return object()
+
+
+class FakeDatabaseSession:
+    def query(self, model):
+        return FakeQuery()
+
+    def close(self):
+        pass
+
+
+def test_account_metrics_are_calculated_per_account_and_scoped_to_user(monkeypatch):
+    client = FakeSalesforceClient()
+    monkeypatch.setattr(audience_metrics, "SessionLocal", FakeDatabaseSession)
+    monkeypatch.setattr(audience_metrics, "SalesforceClient", lambda user, db: client)
+
     async def scenario():
         job_id = audience_metrics.start_audience_metrics_job(
             user_id=77,
-            client=FakeSalesforceClient(),
             contact_soql="SELECT Id, AccountId FROM Contact",
             total_contacts=4,
             lookback_days=90,
