@@ -23,7 +23,8 @@ def test_login_and_workspace_pages_render():
         assert "Less list building." in dashboard.text
         assert "More conversations." in dashboard.text
         assert 'href="/auth/salesforce/login"' in dashboard.text
-        assert "Discover your next customers" in dashboard.text
+        assert "Find the " in dashboard.text
+        assert "right people." in dashboard.text
         assert reports.status_code == 200
         assert "Campaign reports" in reports.text
         assert campaign.status_code == 200
