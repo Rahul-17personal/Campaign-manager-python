@@ -4,20 +4,24 @@ from app.config import settings
 from app.salesforce import authorization_url, make_pkce
 
 
-def test_authorization_url_matches_original_nextjs_oauth_contract():
+def test_authorization_url_matches_original_nextjs_oauth_contract(monkeypatch):
+    monkeypatch.setattr(settings, "salesforce_login_url", "https://compunneldigital.my.salesforce.com")
+    monkeypatch.setattr(settings, "salesforce_client_id", "test-consumer-key")
+    monkeypatch.setattr(settings, "salesforce_redirect_uri", "http://localhost:8000/auth/salesforce/callback")
+    monkeypatch.setattr(settings, "salesforce_scopes", "api refresh_token")
+
     verifier, challenge = make_pkce()
     url = authorization_url("test-state", challenge)
     parsed = urlparse(url)
     query = parse_qs(parsed.query)
 
-    expected_host = urlparse(settings.salesforce_login_url).netloc
     assert parsed.scheme == "https"
-    assert parsed.netloc == expected_host
+    assert parsed.netloc == "compunneldigital.my.salesforce.com"
     assert parsed.path == "/services/oauth2/authorize"
     assert query["response_type"] == ["code"]
-    assert query["client_id"] == [settings.salesforce_client_id]
-    assert query["redirect_uri"] == [settings.salesforce_redirect_uri]
-    assert query["scope"] == [settings.salesforce_scopes]
+    assert query["client_id"] == ["test-consumer-key"]
+    assert query["redirect_uri"] == ["http://localhost:8000/auth/salesforce/callback"]
+    assert query["scope"] == ["api refresh_token"]
     assert query["state"] == ["test-state"]
     assert query["code_challenge"] == [challenge]
     assert query["code_challenge_method"] == ["S256"]
