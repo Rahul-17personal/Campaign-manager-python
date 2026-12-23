@@ -37,6 +37,16 @@
   <div class="toolbar"><span id="contact-edit-summary" class="muted"></span><button class="button button-primary" id="save-contacts">Save contact selection</button></div>
   <div id="contact-message" class="message" role="status"></div>
 </section>
+<section class="panel">
+  <div class="panel-heading"><div><div class="eyebrow">AUDIENCE MANAGEMENT</div><h2>Add Salesforce contacts</h2><p>Search by name or email, select eligible contacts and add them to this campaign. The server revalidates channel eligibility before saving.</p></div></div>
+  <div class="toolbar">
+    <input id="add-contact-search" placeholder="Search Salesforce contacts by name or email">
+    <button class="button button-primary" id="search-add-contacts">Search contacts</button>
+  </div>
+  <div class="table-wrap"><table><thead><tr><th>Add</th><th>Contact</th><th>Account</th><th>Email</th><th>Mobile</th><th>Recent activity</th><th>Eligibility</th></tr></thead><tbody id="add-contact-results"><tr><td colspan="7" class="empty">Enter a name or email to search.</td></tr></tbody></table></div>
+  <div class="toolbar"><span id="add-contact-count" class="muted">0 selected</span><button class="button button-primary" id="add-selected-contacts" disabled>Add selected contacts</button></div>
+  <div id="add-contact-message" class="message" role="status"></div>
+</section>
 <section class="panel" id="manual-email-panel">
   <div class="panel-heading"><div><div class="eyebrow">OUTLOOK</div><h2>Send or resume email campaign</h2><p>Previously accepted, unknown or skipped recipients are not automatically re-sent by a manual batch.</p></div></div>
   <div class="edit-grid">
