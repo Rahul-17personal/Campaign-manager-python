@@ -40,8 +40,13 @@ async def parse_campaign_prompt(prompt: str) -> dict:
     )
     text = next((block.text for block in response.content if getattr(block, "type", None) == "text"), "")
     text = text.strip()
-    text = re.sub(r"^\x60\x60\x60(?:json)?\s*", "", text, flags=re.I)
-    text = re.sub(r"\s*\x60\x60\x60$", "", text)
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError as exc:
