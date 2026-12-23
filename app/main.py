@@ -49,4 +49,4 @@ async def campaign_page(campaign_id: str, request: Request, db: Session = Depend
 @app.get("/reports",response_class=HTMLResponse)
 async def reports_page(request: Request,db: Session=Depends(get_db)):
     user=current_user(request,db)
-    return templates.TemplateResponse("reports.html",{"request":request,"user":user,"settings":settings})
+    return templates.TemplateResponse(request=request, name="reports.html", context={"user":user,"settings":settings})
