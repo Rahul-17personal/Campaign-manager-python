@@ -24,11 +24,13 @@ def sanitize_email_html(source: str) -> str:
 
     def harden_link(match):
         attributes = match.group(1)
-        if re.search(r'\\btarget="_blank"', attributes) and not re.search(r"\\brel=", attributes):
+        lowered = attributes.lower()
+        if 'target="_blank"' in lowered and "rel=" not in lowered:
             attributes += ' rel="noopener noreferrer"'
         return "<a" + attributes + ">"
 
-    return re.sub(r"<a\\b([^>]*)>", harden_link, cleaned)
+    return re.sub(r"<a([^>]*)>", harden_link, cleaned)
+
 
 def personalize_email_text(template: str, contact: dict, campaign_name: str, sender_name: str = "Your account team") -> str:
     values = {
