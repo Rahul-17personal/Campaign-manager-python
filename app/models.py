@@ -53,6 +53,7 @@ class CampaignContact(Base):
     phone: Mapped[str | None] = mapped_column(String(80), nullable=True)
     mobile_phone: Mapped[str | None] = mapped_column(String(80), nullable=True)
     account_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    account_industry: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[str] = mapped_column(String(30), default="SELECTED")
     email_status: Mapped[str] = mapped_column(String(30), default="NOT_SENT")
     call_status: Mapped[str] = mapped_column(String(30), default="NOT_STARTED")
@@ -77,3 +78,17 @@ class ActivityEvent(Base):
     salesforce_task_id: Mapped[str | None] = mapped_column(String(30), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     campaign: Mapped[Campaign | None] = relationship(back_populates="activities")
+
+class EmailSendLog(Base):
+    __tablename__ = "email_send_logs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id", ondelete="CASCADE"), index=True)
+    salesforce_contact_id: Mapped[str] = mapped_column(String(30), index=True)
+    local_date: Mapped[str] = mapped_column(String(10), index=True)
+    timezone: Mapped[str] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(30))
+    provider_message_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
