@@ -15,15 +15,23 @@
 </div>
 <section class="panel" id="discovery">
   <div class="panel-heading"><div><div class="eyebrow">STEP 1 · ACCOUNT DISCOVERY</div><h2>Find matching accounts</h2><p>Filter using your Salesforce account fields. Select accounts to load their contacts.</p></div><button class="button button-primary" id="search-accounts">Search accounts</button></div>
+  <div class="ai-prompt">
+    <div><strong>Build filters from a prompt</strong><small>Describe the audience in plain language. Claude returns filter values for you to review.</small></div>
+    <textarea id="campaign-prompt" rows="2" placeholder="Find banking accounts in India, in IST, with contacts not engaged in the last 90 days"></textarea>
+    <button class="button button-light" id="parse-campaign-prompt">Generate filters</button>
+    <span id="ai-prompt-message" class="message" role="status"></span>
+  </div>
   <div class="filter-grid">
-    <label>Industry<input id="industry" placeholder="e.g. Banking"></label>
-    <label>Country<input id="country" placeholder="Country__c value"></label>
-    <label>State<input id="state" placeholder="State__c value"></label>
-    <label>Time zone<input id="time-zone" placeholder="Time_zone__c value"></label>
-    <label>HQ region<input id="hq-region" placeholder="Account_HQ_Region_c__c"></label>
+    <label>Industry<input id="industry" list="industries-list" placeholder="e.g. Banking"><datalist id="industries-list"></datalist></label>
+    <label>Team<input id="team" list="teams-list" placeholder="Optional mapped field"><datalist id="teams-list"></datalist></label>
+    <label>Campaign type<input id="campaign-type" list="campaign-types-list" placeholder="Optional mapped field"><datalist id="campaign-types-list"></datalist></label>
+    <label>Country<input id="country" list="countries-list" placeholder="Country__c value"><datalist id="countries-list"></datalist></label>
+    <label>State<input id="state" list="states-list" placeholder="State__c value"><datalist id="states-list"></datalist></label>
+    <label>Time zone<input id="time-zone" list="time-zones-list" placeholder="Time_zone__c value"><datalist id="time-zones-list"></datalist></label>
+    <label>HQ region<input id="hq-region" list="hq-regions-list" placeholder="Account_HQ_Region_c__c"><datalist id="hq-regions-list"></datalist></label>
   </div>
   <div class="toolbar"><div id="account-summary" class="muted">No account search has been run.</div><div class="toolbar-actions"><button class="button button-light" id="load-more-accounts" hidden>Load more</button><button class="button button-primary" id="load-contacts" disabled>Load contacts from selected accounts</button></div></div>
-  <div class="table-wrap"><table><thead><tr><th><input id="select-all-accounts" type="checkbox" aria-label="Select all accounts on this page"></th><th>Account</th><th>Industry</th><th>Country</th><th>State</th><th>Time zone</th><th>HQ region</th></tr></thead><tbody id="account-rows"><tr><td colspan="7" class="empty">Search to load matching Salesforce accounts.</td></tr></tbody></table></div>
+  <div class="table-wrap"><table><thead><tr><th><input id="select-all-accounts" type="checkbox" aria-label="Select all accounts on this page"></th><th>Account</th><th>Industry</th><th>Team</th><th>Campaign type</th><th>Country</th><th>State</th><th>Time zone</th><th>HQ region</th></tr></thead><tbody id="account-rows"><tr><td colspan="9" class="empty">Search to load matching Salesforce accounts.</td></tr></tbody></table></div>
   <div id="discovery-message" class="message" role="status"></div>
 </section>
 <section class="panel" id="contact-stage" hidden>
@@ -42,8 +50,12 @@
     <div class="eyebrow">EMAIL COMPOSER</div><h3>Send through connected Outlook</h3>
     <p>Power Automate uses the Office 365 Outlook connection configured in your flow.</p>
     <label>Subject<input id="email-subject" placeholder="Email subject"></label>
-    <label>HTML message<textarea id="email-html" rows="6" placeholder="Write your email. Contact merge fields and attachments are part of the next migration slice."></textarea></label>
-    <button class="button button-primary" id="send-campaign">Send personalized email batch</button>
+    <label>CC (comma-separated)<input id="email-cc" placeholder="colleague@example.com"></label>
+    <label>BCC (comma-separated)<input id="email-bcc" placeholder="audit@example.com"></label>
+    <label>HTML message<textarea id="email-html" rows="6" placeholder="Write your email. Merge fields: {{firstName}}, {{lastName}}, {{fullName}}, {{email}}, {{accountName}}, {{industry}}, {{campaignName}}, {{senderName}}"></textarea></label>
+    <label>Attachments<input id="email-attachments" type="file" multiple></label>
+    <small class="muted">Up to 8 attachments and 2.8 MB combined. Images are sent as file attachments, not inline CID images.</small>
+    <button class="button button-primary" id="send-campaign">Send through Outlook</button>
     <div id="send-message" class="message"></div>
   </div>
 </section>
@@ -59,6 +71,23 @@
   <div class="integration-card"><span class="integration-symbol outlook">O</span><div><strong>Outlook</strong><small>Power Automate send workflow</small></div></div>
   <div class="integration-card"><span class="integration-symbol reply">R</span><div><strong>Reply.io</strong><small>API v3 + activity sync</small></div></div>
   <div class="integration-card"><span class="integration-symbol orum">↗</span><div><strong>Orum</strong><small>CSV handoff + signed webhook</small></div></div>
-  <div class="integration-card"><span class="integration-symbol claude">✳</span><div><strong>Claude</strong><small>Campaign prompt assistance planned</small></div></div>
-</div></section>
+  <div class="integration-card"><span class="integration-symbol claude">✳</span><div><strong>Claude</strong><small>Natural-language campaign filters</small></div></div>
+</div>
+  <div class="integration-tools">
+    <div class="integration-tool">
+      <div><strong>Outlook connection</strong><small id="outlook-status-text">Not checked</small></div>
+      <button class="button button-light" id="check-outlook">Check connection</button>
+    </div>
+    <div class="integration-tool">
+      <div><strong>Reply.io activity synchronization</strong><small id="reply-status-text">Not checked</small></div>
+      <button class="button button-light" id="check-reply">Check connection</button>
+    </div>
+    <div class="integration-tool reply-sync-tool">
+      <label>From <input type="date" id="reply-since"></label>
+      <label>To <input type="date" id="reply-until"></label>
+      <button class="button button-primary" id="sync-reply">Sync Reply activities to Salesforce</button>
+      <span id="reply-sync-message" class="message" role="status"></span>
+    </div>
+  </div>
+</section>
 {% endblock %}
