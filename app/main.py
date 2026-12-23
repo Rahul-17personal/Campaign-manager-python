@@ -12,8 +12,10 @@ from app.security import current_user
 from app.routes import router as app_router
 from app.webhooks import router as webhook_router
 
-logging.basicConfig(level=getattr(logging,settings.log_level.upper(),logging.INFO),format="%(asctime)s %(levelname)s %(name)s %(message)s")
-templates=Jinja2Templates(directory="app/templates")
+logging.basicConfig(level=getattr(logging, settings.log_level.upper(), logging.INFO),
+                    format="%(asctime)s %(levelname)s %(name)s %(message)s")
+templates = Jinja2Templates(directory="app/templates")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -22,31 +24,55 @@ async def lifespan(app: FastAPI):
     init_db()
     yield
 
-app=FastAPI(title=settings.app_name,version="0.1.0",lifespan=lifespan)
-app.add_middleware(SessionMiddleware,secret_key=settings.session_secret,same_site="lax",https_only=settings.is_production)
-app.mount("/static",StaticFiles(directory="app/static"),name="static")
+
+app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
+app.add_middleware(SessionMiddleware, secret_key=settings.session_secret,
+                   same_site="lax", https_only=settings.is_production)
+app.mount("/static", StaticFiles(directory="app/static"), name="static")
 app.include_router(app_router)
 app.include_router(webhook_router)
 
+
 @app.get("/health")
 async def health():
-    return {"status":"ok","application":settings.app_name,"environment":settings.app_env}
+    return {"status": "ok", "application": settings.app_name, "environment": settings.app_env}
 
-@app.get("/",response_class=HTMLResponse)
-async def dashboard(request: Request,db: Session=Depends(get_db)):
-    user=current_user(request,db)
-    campaigns=[]
+
+@app.get("/", response_class=HTMLResponse)
+async def dashboard(request: Request, db: Session = Depends(get_db)):
+    user = current_user(request, db)
+    campaigns = []
     if user:
         from app.models import Campaign
-        campaigns=db.query(Campaign).filter_by(user_id=user.id).order_by(Campaign.created_at.desc()).limit(10).all()
-    return templates.TemplateResponse(request=request, name="dashboard.html", context={"user":user,"campaigns":campaigns,"settings":settings})
+        campaigns = db.query(Campaign).filter_by(user_id=user.id).order_by(Campaign.created_at.desc()).limit(10).all()
+    return templates.TemplateResponse(request=request, name="dashboard.html",
+                                      context={"user": user, "campaigns": campaigns, "settings": settings})
+
+
+@app.get("/campaigns", response_class=HTMLResponse)
+@app.get("/email-campaigns", response_class=HTMLResponse)
+async def email_campaigns_page(request: Request, db: Session = Depends(get_db)):
+    user = current_user(request, db)
+    return templates.TemplateResponse(request=request, name="campaigns.html",
+                                      context={"user": user, "settings": settings, "channel": "EMAIL"})
+
+
+@app.get("/calling-campaigns", response_class=HTMLResponse)
+async def calling_campaigns_page(request: Request, db: Session = Depends(get_db)):
+    user = current_user(request, db)
+    return templates.TemplateResponse(request=request, name="campaigns.html",
+                                      context={"user": user, "settings": settings, "channel": "CALL"})
+
 
 @app.get("/campaigns/{campaign_id}", response_class=HTMLResponse)
 async def campaign_page(campaign_id: str, request: Request, db: Session = Depends(get_db)):
     user = current_user(request, db)
-    return templates.TemplateResponse(request=request, name="campaign.html", context={"user": user, "settings": settings, "campaign_id": campaign_id})
+    return templates.TemplateResponse(request=request, name="campaign.html",
+                                      context={"user": user, "settings": settings, "campaign_id": campaign_id})
 
-@app.get("/reports",response_class=HTMLResponse)
-async def reports_page(request: Request,db: Session=Depends(get_db)):
-    user=current_user(request,db)
-    return templates.TemplateResponse(request=request, name="reports.html", context={"user":user,"settings":settings})
+
+@app.get("/reports", response_class=HTMLResponse)
+async def reports_page(request: Request, db: Session = Depends(get_db)):
+    user = current_user(request, db)
+    return templates.TemplateResponse(request=request, name="reports.html",
+                                      context={"user": user, "settings": settings})
