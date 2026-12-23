@@ -397,6 +397,7 @@ async def contacts_search(request: Request, account_ids: str = "", account_id: s
                 selected.append(field_name)
         account_map = {
             "name": "Name", "industry": settings.sf_account_industry_field,
+            "industry_group": settings.sf_account_industry_group_field,
             "country": settings.sf_account_country_field, "state": settings.sf_account_state_field,
             "time_zone": settings.sf_account_time_zone_field, "hq_region": settings.sf_account_hq_region_field,
         }
@@ -449,6 +450,7 @@ async def contacts_search(request: Request, account_ids: str = "", account_id: s
             "email_opt_out": row.get(settings.sf_contact_opt_out_field),
             "do_not_call": row.get(settings.sf_contact_do_not_call_field),
             "account_name": account.get("Name"), "account_industry": account.get(settings.sf_account_industry_field),
+            "industry_group": account.get(settings.sf_account_industry_group_field),
             "country": account.get(settings.sf_account_country_field), "state": account.get(settings.sf_account_state_field),
             "time_zone": account.get(settings.sf_account_time_zone_field), "hq_region": account.get(settings.sf_account_hq_region_field),
             "email_engaged": bool(activity.get("email_engaged")), "last_email_activity_at": activity.get("last_email_at"),
