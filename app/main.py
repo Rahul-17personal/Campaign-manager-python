@@ -41,6 +41,11 @@ async def dashboard(request: Request,db: Session=Depends(get_db)):
         campaigns=db.query(Campaign).filter_by(user_id=user.id).order_by(Campaign.created_at.desc()).limit(10).all()
     return templates.TemplateResponse("dashboard.html",{"request":request,"user":user,"campaigns":campaigns,"settings":settings})
 
+@app.get("/campaigns/{campaign_id}", response_class=HTMLResponse)
+async def campaign_page(campaign_id: str, request: Request, db: Session = Depends(get_db)):
+    user = current_user(request, db)
+    return templates.TemplateResponse("campaign.html", {"request": request, "user": user, "settings": settings, "campaign_id": campaign_id})
+
 @app.get("/reports",response_class=HTMLResponse)
 async def reports_page(request: Request,db: Session=Depends(get_db)):
     user=current_user(request,db)
