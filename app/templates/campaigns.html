@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="library-hero">
+  <div>
+    <div class="library-kicker">PHASE 02 · CAMPAIGN MANAGEMENT</div>
+    <h1>{% if channel == "CALL" %}Saved calling campaigns{% else %}Saved email campaigns{% endif %}</h1>
+    <p>{% if channel == "CALL" %}Review saved calling audiences, recheck mobile eligibility, export to Orum and review call outcomes.{% else %}Review saved email batches, compose personalised messages, manage cadence and sync Campaign Members to Salesforce.{% endif %}</p>
+  </div>
+  <a class="library-hero-action" href="/"><span>←</span> Discover contacts</a>
+</section>
+
+<section class="library-surface" id="campaign-library" data-channel="{{ channel }}">
+  <header class="library-surface-header">
+    <div>
+      <div class="section-kicker">{% if channel == "CALL" %}☎ CAMPAIGN LIBRARY{% else %}✉ CAMPAIGN LIBRARY{% endif %}</div>
+      <h2>Your {% if channel == "CALL" %}calling{% else %}email{% endif %} campaigns</h2>
+      <p id="library-count">Loading saved campaigns · Maximum 50 contacts per batch</p>
+    </div>
+    <button class="library-refresh" id="library-refresh" type="button" title="Refresh campaigns">↻</button>
+  </header>
+  <div class="library-alert" id="library-message" role="status" hidden></div>
+  <div class="campaign-card-list" id="campaign-card-list">
+    <div class="library-loading"><span class="loading-ring"></span> Loading saved campaigns…</div>
+  </div>
+</section>
+
+{% if channel == "EMAIL" %}
+<div class="composer-overlay" id="composer-overlay" hidden>
+  <section class="composer-dialog" role="dialog" aria-modal="true" aria-labelledby="composer-title">
+    <header class="composer-header">
+      <div>
+        <div class="section-kicker">✉ PERSONALISED EMAIL CAMPAIGN</div>
+        <h2 id="composer-title">Email campaign</h2>
+        <p id="composer-subtitle">One individual message per contact · Maximum 50 saved recipients</p>
+      </div>
+      <button class="composer-close" type="button" id="composer-close" aria-label="Close composer">×</button>
+    </header>
+    <div class="composer-provider">
+      <div class="provider-copy">
+        <span class="provider-dot" id="sender-dot"></span>
+        <div><small>FROM · POWER AUTOMATE / OUTLOOK</small><strong id="sender-name">Checking Outlook sender…</strong><p id="sender-help">Verifying your configured Power Automate Outlook connection.</p></div>
+      </div>
+      <div class="provider-actions">
+        <button class="soft-button" id="refresh-sender" type="button">↻ Refresh sender</button>
+        <a class="soft-button" href="#integrations">Setup guide</a>
+      </div>
+    </div>
+    <div class="composer-notice" id="composer-notice" hidden></div>
+    <div class="composer-body">
+      <section class="composer-editor-column">
+        <div class="composer-tabs">
+          <button type="button" class="composer-tab active" data-compose-tab="compose">✎ Compose</button>
+          <button type="button" class="composer-tab" data-compose-tab="preview">◉ Preview</button>
+        </div>
+        <div class="composer-compose-view" id="composer-compose-view">
+          <label class="composer-field"><span>To</span><div class="composer-readonly"> <strong id="composer-to-count">0 individual recipients</strong><small>Each person receives a separate personalised email.</small></div></label>
+          <label class="composer-field"><span>Cc</span><input id="composer-cc" placeholder="Add CC addresses, separated by commas"></label>
+          <label class="composer-field"><span>Bcc</span><input id="composer-bcc" placeholder="Add BCC addresses, separated by commas"></label>
+          <label class="composer-field"><span>Subject</span><input id="composer-subject" maxlength="255" placeholder="Email subject"></label>
+          <section class="ai-draft-card">
+            <div class="ai-draft-heading"><span>✧ AI email assistant</span><span class="ai-draft-chip">Industry-aware starter</span></div>
+            <div class="ai-draft-controls">
+              <textarea id="composer-prompt" rows="2" placeholder="Tell AI what to write, e.g. Introduce our services and request a 20-minute discovery call…"></textarea>
+              <button class="ai-draft-button" id="generate-email-draft" type="button">✧ Draft / rewrite with AI</button>
+            </div>
+            <small id="draft-help">Use account industry and campaign context to personalise the message.</small>
+          </section>
+          <div class="email-editor">
+            <div class="email-editor-toolbar" aria-label="Formatting shortcuts">
+              <button type="button" data-wrap-tag="b" title="Bold"><b>B</b></button>
+              <button type="button" data-wrap-tag="i" title="Italic"><i>I</i></button>
+              <button type="button" data-wrap-tag="u" title="Underline"><u>U</u></button>
+              <span></span><button type="button" data-insert-html="<ul><li>List item</li></ul>" title="Bullet list">☷</button>
+              <button type="button" data-insert-html="<a href='https://example.com'>Link text</a>" title="Insert link">↗</button>
+            </div>
+            <textarea id="composer-html" rows="13" spellcheck="true" placeholder="Write your personalised email in HTML. Merge fields: {{firstName}}, {{lastName}}, {{fullName}}, {{email}}, {{accountName}}, {{industry}}, {{campaignName}}, {{senderName}}"></textarea>
+          </div>
+          <div class="composer-attachments"><label for="composer-attachments">＋ Attach files</label><input id="composer-attachments" type="file" multiple hidden><span id="composer-attachment-names">No attachments selected · 8 files / 2.8 MB combined</span></div>
+        </div>
+        <div class="composer-preview-view" id="composer-preview-view" hidden>
+          <label class="preview-select"><span>Preview as</span><select id="composer-preview-contact"></select></label>
+          <div class="preview-mail">
+            <div><small>To</small><strong id="preview-to">—</strong></div>
+            <div><small>Subject</small><strong id="preview-subject">—</strong></div>
+            <iframe id="composer-preview-frame" title="Personalised email preview" sandbox=""></iframe>
+          </div>
+        </div>
+      </section>
+      <aside class="composer-recipient-panel">
+        <header><strong>♙ Recipients</strong><span id="recipient-total">0 / 50</span></header>
+        <div class="recipient-stats">
+          <div><strong id="recipient-ready">0</strong><small>ready</small></div>
+          <div><strong id="recipient-accepted">0</strong><small>accepted</small></div>
+          <div><strong id="recipient-uncertain">0</strong><small>uncertain</small></div>
+        </div>
+        <div class="recipient-list" id="composer-recipient-list"><div class="empty-block">Recipients will appear here.</div></div>
+        <footer>Messages are sent individually through your configured Power Automate flow and Outlook connection. No shared To list is created.</footer>
+      </aside>
+    </div>
+    <footer class="composer-footer">
+      <div id="composer-footer-status">0 individual emails ready · 0 already accepted</div>
+      <div class="composer-footer-actions">
+        <button type="button" class="soft-button" id="composer-cancel">Close</button>
+        <button type="button" class="soft-button" id="composer-open-cadence">◷ Schedule cadence</button>
+        <button type="button" class="primary-action" id="composer-send">➤ Send personalised emails</button>
+      </div>
+    </footer>
+    <section class="cadence-config" id="composer-cadence-panel" hidden>
+      <div><h3>Schedule an email cadence</h3><p>Set a daily or weekly schedule in your selected time zone.</p></div>
+      <div class="cadence-fields">
+        <label>Frequency<select id="cadence-frequency"><option value="WEEKLY">Weekly</option><option value="DAILY">Daily</option></select></label>
+        <label>Every<input id="cadence-interval" type="number" min="1" max="30" value="1"></label>
+        <label>Send time<input id="cadence-time" type="time" value="09:00"></label>
+        <label>Start date<input id="cadence-start-date" type="date"></label>
+        <label>Maximum runs<input id="cadence-max-runs" type="number" min="1" max="30" value="3"></label>
+        <label>Time zone<input id="cadence-time-zone" readonly></label>
+      </div>
+      <div class="cadence-weekdays" id="cadence-weekdays">
+        <label><input type="checkbox" value="1" checked> Mon</label><label><input type="checkbox" value="2" checked> Tue</label><label><input type="checkbox" value="3" checked> Wed</label><label><input type="checkbox" value="4" checked> Thu</label><label><input type="checkbox" value="5" checked> Fri</label><label><input type="checkbox" value="6"> Sat</label><label><input type="checkbox" value="0"> Sun</label>
+      </div>
+      <button type="button" class="primary-action" id="composer-save-cadence">Save cadence</button>
+      <div class="composer-inline-message" id="cadence-message" role="status"></div>
+    </section>
+  </section>
+</div>
+{% else %}
+<div class="queue-overlay" id="calling-queue-overlay" hidden>
+  <section class="queue-dialog" role="dialog" aria-modal="true" aria-labelledby="calling-queue-title">
+    <header class="queue-dialog-header">
+      <div><div class="section-kicker">☎ ORUM · CALLING CAMPAIGN</div><h2 id="calling-queue-title">Calling queue</h2><p id="calling-queue-subtitle">Refresh Salesforce eligibility before exporting your call list.</p></div>
+      <button class="composer-close" type="button" id="calling-queue-close">×</button>
+    </header>
+    <div class="queue-summary" id="queue-summary"></div>
+    <div class="queue-info">Campaign Manager prepares the eligible contact list for Orum. Import the CSV in Orum, then Orum's signed disposition webhook updates the call status and Salesforce activity history.</div>
+    <div class="queue-table-wrap"><table><thead><tr><th>Contact</th><th>Account</th><th>Mobile</th><th>Call status</th><th>Last result</th></tr></thead><tbody id="queue-contacts"></tbody></table></div>
+    <footer><button class="soft-button" id="queue-close-bottom">Close</button><button class="primary-action" id="queue-export">↓ Export eligible contacts to Orum</button></footer>
+    <div class="composer-inline-message" id="queue-message" role="status"></div>
+  </section>
+</div>
+{% endif %}
+{% endblock %}
+{% block extra_scripts %}
+<script src="/static/campaign-library.js?v=20261223-workflow" defer></script>
+{% endblock %}
