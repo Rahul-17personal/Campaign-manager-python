@@ -13,7 +13,7 @@ ALLOWED_ATTRIBUTES = {
 ALLOWED_PROTOCOLS = {"http", "https", "mailto", "cid"}
 
 def sanitize_email_html(source: str) -> str:
-    return bleach.clean(
+    cleaned = bleach.clean(
         source or "",
         tags=ALLOWED_TAGS,
         attributes=ALLOWED_ATTRIBUTES,
@@ -21,6 +21,14 @@ def sanitize_email_html(source: str) -> str:
         strip=True,
         strip_comments=True,
     ).strip()
+
+    def harden_link(match):
+        attributes = match.group(1)
+        if re.search(r'\\btarget="_blank"', attributes) and not re.search(r"\\brel=", attributes):
+            attributes += ' rel="noopener noreferrer"'
+        return "<a" + attributes + ">"
+
+    return re.sub(r"<a\\b([^>]*)>", harden_link, cleaned)
 
 def personalize_email_text(template: str, contact: dict, campaign_name: str, sender_name: str = "Your account team") -> str:
     values = {
