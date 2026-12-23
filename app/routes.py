@@ -71,54 +71,57 @@ async def me(request: Request, db: Session = Depends(get_db)):
     return {"authenticated":True,"name":user.display_name or user.username,"salesforce_user_id":user.salesforce_user_id}
 
 @router.get("/api/accounts/overview")
-async def accounts_overview(request: Request, industry: str = "", country: str = "", state: str = "", time_zone: str = "", hq_region: str = "", limit: int = Query(100, ge=1, le=200), db: Session = Depends(get_db)):
+async def accounts_overview(request: Request, industry: str = "", country: str = "", state: str = "", time_zone: str = "", hq_region: str = "", limit: int = Query(100, ge=1, le=200), next_records_url: str = "", db: Session = Depends(get_db)):
     user = require_user(request, db)
     sf = SalesforceClient(user, db)
     described = await sf.describe("Account")
     readable = {item["name"] for item in described.get("fields", [])}
     filters = [
-        (industry, settings.sf_account_industry_field, "industry"),
-        (country, settings.sf_account_country_field, "country"),
-        (state, settings.sf_account_state_field, "state"),
-        (time_zone, settings.sf_account_time_zone_field, "time_zone"),
-        (hq_region, settings.sf_account_hq_region_field, "hq_region"),
+        (industry, settings.sf_account_industry_field), (country, settings.sf_account_country_field),
+        (state, settings.sf_account_state_field), (time_zone, settings.sf_account_time_zone_field),
+        (hq_region, settings.sf_account_hq_region_field),
     ]
-    clauses = []
-    for value, field_name, label in filters:
-        field_name = valid_field(field_name)
-        if value.strip():
-            if field_name not in readable:
-                raise HTTPException(422, f"Salesforce field {field_name} is not readable by this user.")
-            clauses.append(f"{field_name} = {soql_literal(value.strip())}")
     mapping = {
-        "industry": settings.sf_account_industry_field,
-        "country": settings.sf_account_country_field,
-        "state": settings.sf_account_state_field,
-        "time_zone": settings.sf_account_time_zone_field,
+        "industry": settings.sf_account_industry_field, "country": settings.sf_account_country_field,
+        "state": settings.sf_account_state_field, "time_zone": settings.sf_account_time_zone_field,
         "hq_region": settings.sf_account_hq_region_field,
     }
-    select_fields = ["Id"]
-    if "Name" in readable:
-        select_fields.append("Name")
-    for field_name in mapping.values():
-        if field_name in readable and field_name not in select_fields:
-            select_fields.append(field_name)
-    soql = "SELECT " + ", ".join(select_fields) + " FROM Account"
-    if clauses:
-        soql += " WHERE " + " AND ".join(clauses)
-    soql += " ORDER BY Name LIMIT " + str(limit)
-    try:
-        result = await sf.query(soql)
-    except Exception as exc:
-        raise HTTPException(502, "Salesforce account query failed: " + str(exc))
+    if next_records_url:
+        expected_prefix = f"/services/data/{settings.salesforce_api_version}/query/"
+        if not next_records_url.startswith(expected_prefix) or "://" in next_records_url or next_records_url.startswith("//"):
+            raise HTTPException(400, "Invalid Salesforce continuation cursor.")
+        try:
+            result = await sf.request("GET", next_records_url)
+        except Exception as exc:
+            raise HTTPException(502, "Salesforce account page failed: " + str(exc))
+    else:
+        clauses = []
+        for value, field_name in filters:
+            field_name = valid_field(field_name)
+            if value.strip():
+                if field_name not in readable:
+                    raise HTTPException(422, f"Salesforce field {field_name} is not readable by this user.")
+                clauses.append(f"{field_name} = {soql_literal(value.strip())}")
+        select_fields = ["Id"]
+        if "Name" in readable:
+            select_fields.append("Name")
+        for field_name in mapping.values():
+            if field_name in readable and field_name not in select_fields:
+                select_fields.append(field_name)
+        soql = "SELECT " + ", ".join(select_fields) + " FROM Account"
+        if clauses:
+            soql += " WHERE " + " AND ".join(clauses)
+        soql += " ORDER BY Name LIMIT " + str(limit)
+        try:
+            result = await sf.query(soql)
+        except Exception as exc:
+            raise HTTPException(502, "Salesforce account query failed: " + str(exc))
     records = []
     for row in result.get("records", []):
-        records.append({
-            "id": row.get("Id"), "name": row.get("Name"),
+        records.append({"id": row.get("Id"), "name": row.get("Name"),
             "industry": row.get(mapping["industry"]), "country": row.get(mapping["country"]),
             "state": row.get(mapping["state"]), "time_zone": row.get(mapping["time_zone"]),
-            "hq_region": row.get(mapping["hq_region"]),
-        })
+            "hq_region": row.get(mapping["hq_region"])})
     return {"total_size": result.get("totalSize", 0), "records": records, "next_records_url": result.get("nextRecordsUrl")}
 @router.get("/api/contacts/search")
 async def contacts_search(request: Request, account_ids: str = "", account_id: str = "", search: str = "", limit: int = Query(100, ge=1, le=200), next_records_url: str = "", db: Session = Depends(get_db)):
