@@ -19,7 +19,26 @@ async function createCampaign(){const button=byId("create-campaign");button.disa
 byId("create-campaign")?.addEventListener("click",createCampaign);
 async function filesToAttachments(files){const result=[];let total=0;for(const file of files){const bytes=new Uint8Array(await file.arrayBuffer());total+=bytes.length;if(result.length>=8||total>2800000)throw new Error("Choose up to 8 files and keep combined attachment size under 2.8 MB.");let binary="";for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));result.push({name:file.name,contentType:file.type||"application/octet-stream",contentBytes:btoa(binary)});}return result;}
 byId("send-campaign")?.addEventListener("click",async()=>{if(!activeCampaignId)return;const button=byId("send-campaign");button.disabled=true;button.textContent="Sending…";try{const attachments=await filesToAttachments(byId("email-attachments")?.files||[]),split=v=>v.split(",").map(x=>x.trim()).filter(Boolean);const result=await jsonFetch("/api/campaigns/"+encodeURIComponent(activeCampaignId)+"/send",{method:"POST",body:JSON.stringify({subject:byId("email-subject").value,html:byId("email-html").value,cc:split(byId("email-cc").value),bcc:split(byId("email-bcc").value),attachments})});setMessage("send-message","Accepted: "+result.accepted_count+" · Failed: "+result.failed_count+" · Unknown: "+result.unknown_count+" · Salesforce activity sync failures: "+result.salesforce_activity_sync_failed);await loadSavedCampaigns();}catch(error){setMessage("send-message",error.message,true);}finally{button.disabled=false;button.textContent="Send through Outlook";}});
-async function loadSavedCampaigns(){const root=byId("saved-campaigns");if(!root)return;try{const items=await jsonFetch("/api/campaigns");root.innerHTML="";if(byId("metric-campaigns"))byId("metric-campaigns").textContent=items.length;if(!items.length){root.textContent="No campaigns saved yet.";return;}for(const item of items){const row=document.createElement("div");row.className="campaign-row";const icon=document.createElement("div");icon.className="campaign-icon";icon.textContent=item.channel==="CALL"?"☎":"✉";const meta=document.createElement("div");meta.className="campaign-meta";const name=document.createElement("strong");name.textContent=item.name;const sub=document.createElement("small");sub.textContent=item.channel+" · "+item.contacts+" contacts";meta.append(name,sub);const status=document.createElement("span");status.className="tag";status.textContent=item.status;const action=document.createElement("a");action.className="button button-light";action.textContent=item.channel==="CALL"?"Orum CSV":"View";action.href=item.channel==="CALL"?"/api/campaigns/"+encodeURIComponent(item.id)+"/orum.csv":"#contact-stage";row.append(icon,meta,status,action);root.appendChild(row);}}catch(error){root.textContent=error.message;}}
+async function loadSavedCampaigns(){
+ const root=byId("saved-campaigns");if(!root)return;
+ try{
+  const items=await jsonFetch("/api/campaigns");root.innerHTML="";
+  if(byId("metric-campaigns"))byId("metric-campaigns").textContent=items.length;
+  if(!items.length){root.textContent="No campaigns saved yet.";return;}
+  for(const item of items){
+   const row=document.createElement("div");row.className="campaign-row";
+   const icon=document.createElement("div");icon.className="campaign-icon";icon.textContent=item.channel==="CALL"?"☎":"✉";
+   const meta=document.createElement("div");meta.className="campaign-meta";
+   const name=document.createElement("strong");name.textContent=item.name;
+   const sub=document.createElement("small");sub.textContent=item.channel+" · "+item.contacts+" contacts";
+   meta.append(name,sub);
+   const status=document.createElement("span");status.className="tag";status.textContent=item.status;
+   const action=document.createElement("a");action.className="button button-light";action.textContent="Manage";
+   action.href="/campaigns/"+encodeURIComponent(item.id);
+   row.append(icon,meta,status,action);root.appendChild(row);
+  }
+ }catch(error){root.textContent=error.message;}
+}
 byId("refresh-campaigns")?.addEventListener("click",loadSavedCampaigns);
 async function checkOutlook(){if(byId("outlook-status-text"))byId("outlook-status-text").textContent="Checking…";try{const r=await jsonFetch("/api/integrations/outlook/status");if(byId("outlook-status-text"))byId("outlook-status-text").textContent=r.connected?"Connected: "+r.sender_email:r.error;return r;}catch(error){if(byId("outlook-status-text"))byId("outlook-status-text").textContent=error.message;return {connected:false};}}
 byId("check-outlook")?.addEventListener("click",checkOutlook);
@@ -28,6 +47,91 @@ byId("check-reply")?.addEventListener("click",checkReply);
 function localDateInput(date){const offset=date.getTimezoneOffset();return new Date(date.getTime()-offset*60000).toISOString().slice(0,10);}
 if(byId("reply-since")&&byId("reply-until")){const today=new Date(),from=new Date(today);from.setDate(from.getDate()-7);byId("reply-until").value=localDateInput(today);byId("reply-since").value=localDateInput(from);}
 byId("sync-reply")?.addEventListener("click",async()=>{const button=byId("sync-reply"),since=byId("reply-since").value,until=byId("reply-until").value;if(!since||!until||since>until)return setMessage("reply-sync-message","Choose a valid date range.",true);button.disabled=true;button.textContent="Syncing…";try{const from=new Date(since+"T00:00:00Z").toISOString(),to=new Date(until+"T23:59:59Z").toISOString();const r=await jsonFetch("/api/integrations/reply/sync?since="+encodeURIComponent(from)+"&until="+encodeURIComponent(to),{method:"POST"});setMessage("reply-sync-message","Rows: "+r.received+" · synced: "+r.synced+" · unmatched: "+r.unmatched+" · ambiguous: "+r.ambiguous+" · failed: "+r.failed+" · duplicates: "+r.duplicates);}catch(error){setMessage("reply-sync-message",error.message,true);}finally{button.disabled=false;button.textContent="Sync Reply activities to Salesforce";}});
-async function loadReports(){const root=byId("report-campaigns");if(!root)return;try{const data=await jsonFetch("/api/reports/summary");byId("r-campaigns").textContent=data.campaign_count;byId("r-contacts").textContent=data.contact_count;byId("r-accepted").textContent=data.email_accepted;byId("r-failed").textContent=data.email_failed;root.innerHTML="";for(const item of data.campaigns){const row=document.createElement("div");row.className="campaign-row";const meta=document.createElement("div");meta.className="campaign-meta";const name=document.createElement("strong");name.textContent=item.name;const sub=document.createElement("small");sub.textContent=item.channel+" · "+item.contacts+" contacts";meta.append(name,sub);const status=document.createElement("span");status.className="tag";status.textContent=item.status;row.append(meta,status);root.appendChild(row);}if(!data.campaigns.length)root.textContent="No campaigns saved yet.";}catch(error){root.textContent=error.message;}}
+function setReportMetric(id,value){if(byId(id))byId(id).textContent=value??0;}
+function renderReportTimeline(items){
+ const root=byId("report-timeline");if(!root)return;root.replaceChildren();
+ if(!items?.length){root.innerHTML='<div class="empty-block">No activity in this reporting period.</div>';return;}
+ const max=Math.max(1,...items.map(x=>(x.outlook||0)+(x.reply||0)+(x.orum||0)));
+ for(const item of items){
+  const row=document.createElement("div");row.className="timeline-row";
+  const date=document.createElement("strong");date.textContent=item.date;
+  const bars=document.createElement("div");bars.className="timeline-bars";
+  for(const [key,label] of [["outlook","Outlook"],["reply","Reply.io"],["orum","Orum"]]){
+   const value=Number(item[key]||0);const bar=document.createElement("div");bar.className="timeline-bar "+key;
+   bar.style.width=Math.max(value?2:0,(value/max)*100)+"%";bar.title=label+": "+value;bars.appendChild(bar);
+  }
+  const total=document.createElement("span");total.textContent=String((item.outlook||0)+(item.reply||0)+(item.orum||0))+" events";
+  row.append(date,bars,total);root.appendChild(row);
+ }
+}
+function renderBreakdown(rootId,items,key,title){
+ const root=byId(rootId);if(!root)return;root.replaceChildren();
+ if(!items?.length){root.innerHTML='<div class="empty-block">No events in this period.</div>';return;}
+ const max=Math.max(1,...items.map(x=>Number(x.events||0)));
+ for(const item of items){
+  const row=document.createElement("div");row.className="breakdown-row";
+  const label=document.createElement("span");label.textContent=item[key]||"Unknown";
+  const track=document.createElement("div");track.className="breakdown-track";
+  const bar=document.createElement("div");bar.className="breakdown-fill";bar.style.width=(Number(item.events||0)/max*100)+"%";track.appendChild(bar);
+  const count=document.createElement("strong");count.textContent=String(item.events||0);
+  row.append(label,track,count);root.appendChild(row);
+ }
+}
+async function loadReports(){
+ const root=byId("report-campaigns");if(!root)return;
+ const period=byId("report-period")?.value||"30d";
+ const button=byId("refresh-reports");if(button){button.disabled=true;button.textContent="Loading…";}
+ try{
+  const data=await jsonFetch("/api/reports/analytics?period="+encodeURIComponent(period));
+  const s=data.summary||{};
+  setReportMetric("r-campaigns",s.campaign_count);
+  setReportMetric("r-active-campaigns","Active: "+(s.active_campaign_count||0));
+  setReportMetric("r-accounts",s.account_count);
+  setReportMetric("r-contacts","Contacts: "+(s.contact_count||0));
+  setReportMetric("r-accepted",s.email_accepted);
+  setReportMetric("r-failed","Failed: "+(s.email_failed||0));
+  setReportMetric("r-unknown",s.email_unknown);
+  setReportMetric("r-opened",s.email_opened);
+  setReportMetric("r-clicked","Clicks: "+(s.email_clicked||0));
+  setReportMetric("r-replied",s.email_replied);
+  setReportMetric("r-bounced","Bounces: "+(s.email_bounced||0));
+  setReportMetric("r-call-events",s.call_events);
+  setReportMetric("r-call-completed","Completed: "+(s.call_completed||0));
+  setReportMetric("r-cadence-runs",s.cadence_runs);
+  setReportMetric("r-cadence-accepted","Accepted: "+(s.cadence_accepted||0));
+  if(byId("report-updated"))byId("report-updated").textContent="Updated "+new Date().toLocaleTimeString();
+  if(byId("report-export"))byId("report-export").href="/api/reports/export.csv?period="+encodeURIComponent(period);
+  root.replaceChildren();
+  for(const item of data.campaigns||[]){
+   const row=document.createElement("tr");
+   const nameCell=addReportCell(row,item.name);
+   const link=document.createElement("a");link.href="/campaigns/"+encodeURIComponent(item.id);link.textContent=item.name;nameCell.textContent="";nameCell.appendChild(link);
+   for(const value of [item.channel,item.status,item.contact_count,item.account_count,item.email_accepted,item.email_failed,item.call_completed,item.cadence_status||"—"])addReportCell(row,value);
+   root.appendChild(row);
+  }
+  if(!(data.campaigns||[]).length)root.innerHTML='<tr><td colspan="9" class="empty">No campaigns in this reporting range.</td></tr>';
+  renderReportTimeline(data.timeline||[]);
+  renderBreakdown("report-providers",data.providers||[],"provider");
+  renderBreakdown("report-event-types",data.event_types||[],"event_type");
+  const activities=byId("report-activities");activities.replaceChildren();
+  for(const item of data.recent_activities||[]){
+   const row=document.createElement("tr");
+   for(const value of [new Date(item.event_at).toLocaleString(),item.provider,item.event_type,item.contact_email||item.contact_id,item.sync_status])addReportCell(row,value);
+   activities.appendChild(row);
+  }
+  if(!(data.recent_activities||[]).length)activities.innerHTML='<tr><td colspan="5" class="empty">No recent activity.</td></tr>';
+  const runs=byId("report-runs");runs.replaceChildren();
+  const names=new Map((data.campaigns||[]).map(item=>[item.id,item.name]));
+  for(const run of data.cadence_runs||[]){
+   const row=document.createElement("tr");
+   for(const value of [names.get(run.campaign_id)||run.campaign_id,run.run_number,run.status,run.accepted_count,run.failed_count,run.unknown_count,new Date(run.started_at).toLocaleString()])addReportCell(row,value);
+   runs.appendChild(row);
+  }
+  if(!(data.cadence_runs||[]).length)runs.innerHTML='<tr><td colspan="7" class="empty">No cadence runs in this period.</td></tr>';
+ }catch(error){root.innerHTML="";const row=document.createElement("tr"),cell=document.createElement("td");cell.colSpan=9;cell.className="empty";cell.textContent=error.message;row.appendChild(cell);root.appendChild(row);}
+ finally{if(button){button.disabled=false;button.textContent="Refresh analytics";}}
+}
+function addReportCell(row,value){const cell=document.createElement("td");cell.textContent=value??"—";row.appendChild(cell);return cell;}
 byId("refresh-reports")?.addEventListener("click",loadReports);
+byId("report-period")?.addEventListener("change",loadReports);
 loadSavedCampaigns();loadReports();loadFilterOptions();
