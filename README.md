@@ -167,6 +167,12 @@ Treat the callback URL as a password: use HTTPS, redact it from reverse-proxy ac
 
 Configure ORUM_ENABLED=true and ORUM_WEBHOOK_SIGNING_KEY. Use the campaign detail page to export an Orum CSV. Preserve the SalesforceContactId, SalesforceAccountId, SalesforceCampaignId and CampaignManagerCampaignId correlation columns. The webhook verifies timestamped signatures, correlates the campaign/contact, deduplicates and creates or reuses a Salesforce Task. The public webhook requires the correct Orum entitlement and HTTPS reachability.
 
+## Discovery filters and account prioritisation
+
+The discovery filters support searchable multi-selection for Country, Industry Group and Individual Industry. Country selection scopes the State, Time Zone and Account HQ Region options. After the Account search, the table can be refined by account name, geography and Min/Max ranges for total, engaged and non-engaged Contacts, with sort options to prioritise the Accounts that have the most non-engaged Contacts.
+
+Per-Account metrics run asynchronously over all Contacts in the matching Account audience. They are calculated in 500-Contact batches and the range filters unlock when the calculation completes. The current job-progress registry is process-local; keep one web process for local use and use a shared job store before multi-worker/multi-replica production deployment.
+
 ## Claude prompt parsing
 
 Set ANTHROPIC_API_KEY and optionally ANTHROPIC_MODEL. Claude returns structured filter values only, never SOQL or SQL.
