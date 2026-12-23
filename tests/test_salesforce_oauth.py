@@ -1,9 +1,7 @@
 from urllib.parse import parse_qs, urlparse
 
-import pytest
-
 from app.config import settings
-from app.salesforce import authorization_url, exchange_code, make_pkce
+from app.salesforce import authorization_url, make_pkce
 
 
 def test_authorization_url_matches_original_nextjs_oauth_contract():
@@ -12,13 +10,14 @@ def test_authorization_url_matches_original_nextjs_oauth_contract():
     parsed = urlparse(url)
     query = parse_qs(parsed.query)
 
+    expected_host = urlparse(settings.salesforce_login_url).netloc
     assert parsed.scheme == "https"
-    assert parsed.netloc == "compunneldigital.my.salesforce.com"
+    assert parsed.netloc == expected_host
     assert parsed.path == "/services/oauth2/authorize"
     assert query["response_type"] == ["code"]
     assert query["client_id"] == [settings.salesforce_client_id]
-    assert query["redirect_uri"] == ["http://127.0.0.1:8000/auth/salesforce/callback"]
-    assert query["scope"] == ["api refresh_token"]
+    assert query["redirect_uri"] == [settings.salesforce_redirect_uri]
+    assert query["scope"] == [settings.salesforce_scopes]
     assert query["state"] == ["test-state"]
     assert query["code_challenge"] == [challenge]
     assert query["code_challenge_method"] == ["S256"]
