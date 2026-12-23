@@ -838,6 +838,24 @@ async def reply_sync(request: Request, since: str = Query(...), until: str = Que
                 status = result.get("status")
                 if status in counts:
                     counts[status] += 1
+                if email:
+                    campaign_match = (
+                        db.query(Campaign)
+                        .join(CampaignContact, CampaignContact.campaign_id == Campaign.id)
+                        .filter(
+                            Campaign.user_id == user.id,
+                            CampaignContact.email.ilike(email),
+                        )
+                        .order_by(Campaign.created_at.desc())
+                        .first()
+                    )
+                    if campaign_match:
+                        stored_event = db.query(ActivityEvent).filter_by(
+                            provider="REPLY_IO", external_id=event_id,
+                        ).one_or_none()
+                        if stored_event and stored_event.campaign_id is None:
+                            stored_event.campaign_id = campaign_match.id
+                            db.commit()
     return {"received": len(all_items), "pages": pages, **counts, "has_more": has_more}
 
 
