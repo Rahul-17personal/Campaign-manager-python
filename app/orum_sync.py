@@ -50,6 +50,8 @@ def parse_orum_call(payload: dict) -> dict | None:
     call = {
         "campaign_id": campaign_id, "contact_id": contact_id,
         "account_id": _find(payload, ["SalesforceAccountId", "Salesforce Account ID"]),
+        "salesforce_campaign_id": _find(payload, ["SalesforceCampaignId", "Salesforce Campaign ID"]),
+        "mobile_phone": str(_find(payload, ["prospect phone number", "mobile phone", "mobile", "phone"]) or "")[:80],
         "occurred_at": occurred,
         "disposition": str(_find(payload, ["disposition", "call disposition", "call result", "result"]) or "Disposition not provided")[:255],
         "duration_seconds": duration,
