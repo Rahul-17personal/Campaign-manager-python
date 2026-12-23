@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import get_db
 from app.models import User, Campaign, CampaignContact, ActivityEvent
-from app.security import current_user
+from app.security import current_user, encrypt_token, decrypt_token
 from app.salesforce import make_pkce, authorization_url, exchange_code, login_user, SalesforceClient, valid_field, soql_literal
 from app.eligibility import validate_contacts
 from app.integrations import send_power_automate, ReplyClient
@@ -41,7 +41,8 @@ async def salesforce_login(request: Request):
         raise HTTPException(503, "Set SALESFORCE_CLIENT_ID in .env first.")
     verifier, challenge = make_pkce()
     state = secrets.token_urlsafe(32)
-    request.session["sf_oauth_state"], request.session["sf_pkce_verifier"] = state, verifier
+    request.session["sf_oauth_state"] = state
+    request.session["sf_pkce_verifier_enc"] = encrypt_token(verifier)
     return RedirectResponse(authorization_url(state, challenge))
 
 @router.get("/auth/salesforce/callback")
@@ -49,7 +50,7 @@ async def salesforce_callback(request: Request, code: str | None = None, state: 
     if error:
         raise HTTPException(400, "Salesforce authorization was not completed: " + error)
     expected = request.session.pop("sf_oauth_state", None)
-    verifier = request.session.pop("sf_pkce_verifier", None)
+    verifier = decrypt_token(request.session.pop("sf_pkce_verifier_enc", None))
     if not expected or not state or not secrets.compare_digest(expected,state) or not verifier or not code:
         raise HTTPException(400, "Invalid or expired Salesforce OAuth state. Try signing in again.")
     user = await login_user(db, await exchange_code(code, verifier))
