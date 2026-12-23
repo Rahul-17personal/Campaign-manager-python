@@ -660,3 +660,354 @@ async def reply_sync(request: Request, since: str = Query(...), until: str = Que
                 if status in counts:
                     counts[status] += 1
     return {"received": len(all_items), "pages": pages, **counts, "has_more": has_more}
+
+
+def _cadence_dict(cadence: CampaignCadence | None):
+    if cadence is None:
+        return None
+    return {
+        "id": cadence.id,
+        "status": cadence.status,
+        "frequency": cadence.frequency,
+        "interval": cadence.interval,
+        "days_of_week": cadence.days_of_week or [],
+        "send_time": cadence.send_time,
+        "time_zone": cadence.time_zone,
+        "start_date": cadence.start_date,
+        "max_runs": cadence.max_runs,
+        "run_count": cadence.run_count,
+        "next_run_at": cadence.next_run_at.isoformat() if cadence.next_run_at else None,
+        "last_run_started_at": cadence.last_run_started_at.isoformat() if cadence.last_run_started_at else None,
+        "last_run_at": cadence.last_run_at.isoformat() if cadence.last_run_at else None,
+        "last_run_status": cadence.last_run_status,
+        "last_run_summary": cadence.last_run_summary,
+        "last_run_error": cadence.last_run_error,
+        "email_config": {
+            "subject": (cadence.email_config or {}).get("subject", ""),
+            "html": (cadence.email_config or {}).get("html", ""),
+            "cc": (cadence.email_config or {}).get("cc", []),
+            "bcc": (cadence.email_config or {}).get("bcc", []),
+            "attachments": [
+                {"name": item.get("name"), "contentType": item.get("contentType")}
+                for item in (cadence.email_config or {}).get("attachments", [])
+            ],
+        },
+    }
+
+def _audit(db: Session, user: User, campaign: Campaign, action: str, metadata: dict | None = None):
+    db.add(CampaignAudit(
+        campaign_id=campaign.id,
+        user_id=user.id,
+        action=action,
+        metadata_json=metadata or {},
+    ))
+
+@router.get("/api/campaigns/{campaign_id}")
+async def campaign_detail(campaign_id: str, request: Request, db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    campaign = db.query(Campaign).filter_by(id=campaign_id, user_id=user.id).one_or_none()
+    if not campaign:
+        raise HTTPException(404, "Campaign not found.")
+    activities = db.query(ActivityEvent).filter_by(user_id=user.id, campaign_id=campaign.id).order_by(ActivityEvent.event_at.desc()).limit(250).all()
+    runs = db.query(CampaignRun).filter_by(campaign_id=campaign.id).order_by(CampaignRun.started_at.desc()).limit(100).all()
+    contacts = [{
+        "salesforce_contact_id": item.salesforce_contact_id,
+        "salesforce_account_id": item.salesforce_account_id,
+        "name": " ".join(part for part in [item.first_name, item.last_name] if part),
+        "first_name": item.first_name, "last_name": item.last_name,
+        "email": item.email, "phone": item.phone, "mobile_phone": item.mobile_phone,
+        "account_name": item.account_name, "account_industry": item.account_industry,
+        "status": item.status, "email_status": item.email_status,
+        "email_sent_at": item.email_sent_at.isoformat() if item.email_sent_at else None,
+        "call_status": item.call_status,
+        "call_attempted_at": item.call_attempted_at.isoformat() if item.call_attempted_at else None,
+        "call_result": item.call_result, "last_error": item.last_error,
+    } for item in campaign.contacts]
+    account_map = {}
+    for contact in contacts:
+        key = contact["salesforce_account_id"] or "NO_ACCOUNT"
+        account_map.setdefault(key, {"salesforce_account_id": contact["salesforce_account_id"],
+            "name": contact["account_name"] or "No account", "contact_count": 0})
+        account_map[key]["contact_count"] += 1
+    return {
+        "campaign": {
+            "id": campaign.id, "name": campaign.name, "channel": campaign.channel,
+            "status": campaign.status, "archived_at": campaign.archived_at.isoformat() if campaign.archived_at else None,
+            "filters": campaign.filters, "lookback_days": campaign.lookback_days,
+            "salesforce_campaign_id": campaign.salesforce_campaign_id, "salesforce_sync_status": campaign.sync_status,
+            "created_at": campaign.created_at.isoformat(), "updated_at": campaign.updated_at.isoformat(),
+            "contact_count": len(contacts), "associated_account_count": len(account_map),
+            "email_accepted_count": sum(1 for x in contacts if x["email_status"] == "ACCEPTED"),
+            "email_failed_count": sum(1 for x in contacts if x["email_status"] == "FAILED"),
+            "email_unknown_count": sum(1 for x in contacts if x["email_status"] in {"UNKNOWN", "SENDING"}),
+            "email_skipped_count": sum(1 for x in contacts if x["email_status"] == "SKIPPED"),
+            "call_completed_count": sum(1 for x in contacts if x["call_status"] == "COMPLETED"),
+            "call_failed_count": sum(1 for x in contacts if x["call_status"] == "FAILED"),
+            "cadence": _cadence_dict(campaign.cadence),
+        },
+        "accounts": list(account_map.values()),
+        "contacts": contacts,
+        "activities": [{
+            "id": item.id, "provider": item.provider, "event_type": item.event_type,
+            "event_at": item.event_at.isoformat(), "contact_email": item.contact_email,
+            "salesforce_contact_id": item.salesforce_contact_id, "sync_status": item.sync_status,
+            "salesforce_task_id": item.salesforce_task_id,
+            "error": (item.payload or {}).get("_sync_error"),
+        } for item in activities],
+        "runs": [{
+            "id": item.id, "run_number": item.run_number, "trigger": item.trigger,
+            "status": item.status, "attempted_count": item.attempted_count,
+            "accepted_count": item.accepted_count, "failed_count": item.failed_count,
+            "skipped_count": item.skipped_count, "unknown_count": item.unknown_count,
+            "error": item.error, "started_at": item.started_at.isoformat(),
+            "finished_at": item.finished_at.isoformat() if item.finished_at else None,
+        } for item in runs],
+    }
+
+@router.patch("/api/campaigns/{campaign_id}")
+async def update_campaign(campaign_id: str, body: CampaignUpdate, request: Request, db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    campaign = db.query(Campaign).filter_by(id=campaign_id, user_id=user.id).one_or_none()
+    if not campaign:
+        raise HTTPException(404, "Campaign not found.")
+    if campaign.cadence and campaign.cadence.status == "RUNNING":
+        raise HTTPException(409, "A campaign cannot be edited while a cadence run is in progress.")
+    if body.name is None and body.lookback_days is None and body.filters is None and body.contact_ids is None and body.status is None:
+        raise HTTPException(422, "Provide at least one campaign field to update.")
+    if body.contact_ids is not None:
+        if len(set(body.contact_ids)) != len(body.contact_ids):
+            raise HTTPException(422, "Duplicate Contact IDs are not allowed.")
+        if any(not __import__("re").fullmatch(r"[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?", item) for item in body.contact_ids):
+            raise HTTPException(422, "One or more Contact IDs are invalid.")
+        current = {item.salesforce_contact_id: item for item in campaign.contacts}
+        requested = set(body.contact_ids)
+        protected = [
+            item.salesforce_contact_id for item in campaign.contacts
+            if item.salesforce_contact_id not in requested
+            and (item.email_status in {"ACCEPTED", "UNKNOWN", "SENDING"} or item.call_status == "COMPLETED")
+        ]
+        if protected:
+            raise HTTPException(409, "Contacts with completed or uncertain outreach cannot be removed from the campaign: " + ", ".join(protected))
+        lookback = body.lookback_days or campaign.lookback_days
+        try:
+            eligible, excluded = await validate_contacts(SalesforceClient(user, db), body.contact_ids, campaign.channel, lookback)
+        except Exception as exc:
+            raise HTTPException(422, "Contact eligibility could not be revalidated: " + str(exc))
+        if excluded:
+            return JSONResponse(status_code=409, content={"message": "The updated selection contains ineligible contacts.", "eligible": eligible, "excluded": excluded})
+        for item in eligible:
+            saved = current.get(item["salesforce_contact_id"])
+            if saved:
+                saved.salesforce_account_id = item.get("salesforce_account_id")
+                saved.first_name = item.get("first_name")
+                saved.last_name = item.get("last_name")
+                saved.email = item.get("email")
+                saved.phone = item.get("phone")
+                saved.mobile_phone = item.get("mobile_phone")
+                saved.account_name = item.get("account_name")
+                saved.account_industry = item.get("account_industry")
+            else:
+                db.add(CampaignContact(
+                    campaign_id=campaign.id, salesforce_contact_id=item["salesforce_contact_id"],
+                    salesforce_account_id=item.get("salesforce_account_id"), first_name=item.get("first_name"),
+                    last_name=item.get("last_name"), email=item.get("email"), phone=item.get("phone"),
+                    mobile_phone=item.get("mobile_phone"), account_name=item.get("account_name"),
+                    account_industry=item.get("account_industry"),
+                ))
+        for old_id, saved in current.items():
+            if old_id not in requested:
+                db.delete(saved)
+    if body.name is not None:
+        campaign.name = body.name.strip()
+    if body.lookback_days is not None:
+        campaign.lookback_days = body.lookback_days
+    if body.filters is not None:
+        campaign.filters = body.filters
+    if body.status is not None:
+        campaign.status = body.status
+        campaign.archived_at = datetime.now(timezone.utc) if body.status == "ARCHIVED" else None
+    campaign.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, campaign, "CAMPAIGN_UPDATED", {
+        "name_changed": body.name is not None, "contacts_changed": body.contact_ids is not None,
+        "status": body.status, "lookback_days": body.lookback_days,
+    })
+    db.commit()
+    return {"id": campaign.id, "name": campaign.name, "status": campaign.status, "contacts": len(campaign.contacts), "updated_at": campaign.updated_at.isoformat()}
+
+@router.delete("/api/campaigns/{campaign_id}")
+async def archive_campaign(campaign_id: str, request: Request, db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    campaign = db.query(Campaign).filter_by(id=campaign_id, user_id=user.id).one_or_none()
+    if not campaign:
+        raise HTTPException(404, "Campaign not found.")
+    if campaign.cadence and campaign.cadence.status == "RUNNING":
+        raise HTTPException(409, "Wait for the current cadence run to finish before archiving this campaign.")
+    campaign.status = "ARCHIVED"
+    campaign.archived_at = datetime.now(timezone.utc)
+    if campaign.cadence and campaign.cadence.status == "ACTIVE":
+        campaign.cadence.status = "PAUSED"
+        campaign.cadence.next_run_at = None
+    _audit(db, user, campaign, "CAMPAIGN_ARCHIVED", {"salesforce_campaign_id": campaign.salesforce_campaign_id})
+    db.commit()
+    return {"archived": True, "id": campaign.id, "status": campaign.status}
+
+@router.get("/api/campaigns/{campaign_id}/cadence")
+async def get_campaign_cadence(campaign_id: str, request: Request, db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    campaign = db.query(Campaign).filter_by(id=campaign_id, user_id=user.id).one_or_none()
+    if not campaign:
+        raise HTTPException(404, "Campaign not found.")
+    runs = db.query(CampaignRun).filter_by(campaign_id=campaign.id).order_by(CampaignRun.started_at.desc()).limit(50).all()
+    return {"cadence": _cadence_dict(campaign.cadence), "runs": [{
+        "id": run.id, "run_number": run.run_number, "status": run.status,
+        "attempted_count": run.attempted_count, "accepted_count": run.accepted_count,
+        "failed_count": run.failed_count, "skipped_count": run.skipped_count,
+        "unknown_count": run.unknown_count, "error": run.error,
+        "started_at": run.started_at.isoformat(),
+        "finished_at": run.finished_at.isoformat() if run.finished_at else None,
+    } for run in runs]}
+
+@router.post("/api/campaigns/{campaign_id}/cadence")
+async def create_or_update_cadence(campaign_id: str, body: CadenceCreate, request: Request, db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    campaign = db.query(Campaign).filter_by(id=campaign_id, user_id=user.id).one_or_none()
+    if not campaign:
+        raise HTTPException(404, "Campaign not found.")
+    if campaign.channel != "EMAIL":
+        raise HTTPException(409, "Email cadence is only available for email campaigns.")
+    if not campaign.contacts or len(campaign.contacts) > settings.max_campaign_contacts:
+        raise HTTPException(409, "A cadence requires between 1 and 50 saved contacts.")
+    if campaign.status == "ARCHIVED":
+        raise HTTPException(409, "Restore the archived campaign before creating a cadence.")
+    if any(item.email_status in {"UNKNOWN", "SENDING"} for item in campaign.contacts):
+        raise HTTPException(409, "Resolve UNKNOWN/SENDING email outcomes before scheduling an automatic cadence.")
+    current = campaign.cadence
+    if current and current.status in {"ACTIVE", "RUNNING"}:
+        raise HTTPException(409, "This campaign already has an active cadence. Pause or cancel it before replacing the schedule.")
+    clean_html = sanitize_email_html(body.html)
+    if not clean_html:
+        raise HTTPException(422, "The email body is empty after HTML sanitization.")
+    total_bytes = 0
+    stored_attachments = []
+    for item in body.attachments:
+        try:
+            decoded = base64.b64decode(item.contentBytes, validate=True)
+        except Exception:
+            raise HTTPException(422, "Attachment " + item.name + " is not valid Base64.")
+        total_bytes += len(decoded)
+        stored_attachments.append(item.model_dump())
+    if total_bytes > 2_800_000:
+        raise HTTPException(413, "Keep combined cadence attachment size under 2.8 MB.")
+    try:
+        first_run = next_cadence_run_at(body.frequency, body.interval, body.days_of_week, body.send_time,
+                                        body.time_zone, body.start_date, after=datetime.now(timezone.utc))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    now = datetime.now(timezone.utc)
+    if current:
+        current.status = "ACTIVE"
+        current.frequency = body.frequency
+        current.interval = body.interval
+        current.days_of_week = sorted(set(body.days_of_week))
+        current.send_time = body.send_time
+        current.time_zone = body.time_zone
+        current.start_date = body.start_date
+        current.max_runs = body.max_runs
+        current.run_count = 0
+        current.next_run_at = first_run
+        current.last_run_started_at = None
+        current.last_run_at = None
+        current.last_run_status = None
+        current.last_run_summary = None
+        current.last_run_error = None
+        current.email_config = {"subject": body.subject, "html": clean_html, "cc": body.cc, "bcc": body.bcc, "attachments": stored_attachments}
+        current.lease_owner = None
+        current.lease_expires_at = None
+        current.updated_at = now
+        cadence = current
+    else:
+        cadence = CampaignCadence(
+            campaign_id=campaign.id, status="ACTIVE", frequency=body.frequency, interval=body.interval,
+            days_of_week=sorted(set(body.days_of_week)), send_time=body.send_time, time_zone=body.time_zone,
+            start_date=body.start_date, max_runs=body.max_runs, run_count=0, next_run_at=first_run,
+            email_config={"subject": body.subject, "html": clean_html, "cc": body.cc, "bcc": body.bcc, "attachments": stored_attachments},
+        )
+        db.add(cadence)
+    campaign.status = "READY"
+    _audit(db, user, campaign, "CADENCE_CREATED", {"frequency": body.frequency, "interval": body.interval, "time_zone": body.time_zone, "next_run_at": first_run.isoformat()})
+    db.commit()
+    return {"cadence": _cadence_dict(cadence), "message": "Cadence saved. First run: " + first_run.isoformat()}
+
+@router.patch("/api/campaigns/{campaign_id}/cadence")
+async def update_campaign_cadence(campaign_id: str, body: CadenceAction, request: Request, db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    campaign = db.query(Campaign).filter_by(id=campaign_id, user_id=user.id).one_or_none()
+    if not campaign:
+        raise HTTPException(404, "Campaign not found.")
+    cadence = campaign.cadence
+    if not cadence:
+        raise HTTPException(404, "This campaign does not have a cadence.")
+    if body.action == "pause":
+        if cadence.status != "ACTIVE":
+            raise HTTPException(409, "Only an active cadence can be paused.")
+        cadence.status = "PAUSED"
+        cadence.next_run_at = None
+    elif body.action == "resume":
+        if cadence.status not in {"PAUSED", "FAILED"}:
+            raise HTTPException(409, "Only a paused or failed cadence can be resumed.")
+        unknown = [item.salesforce_contact_id for item in campaign.contacts if item.email_status in {"UNKNOWN", "SENDING"}]
+        if unknown:
+            raise HTTPException(409, "Resolve these uncertain email outcomes from Outlook Sent Items before resuming: " + ", ".join(unknown))
+        if cadence.run_count >= cadence.max_runs:
+            raise HTTPException(409, "This cadence has reached max_runs. Create a new schedule to continue.")
+        try:
+            cadence.next_run_at = next_cadence_run_at(cadence.frequency, cadence.interval, cadence.days_of_week or [],
+                cadence.send_time, cadence.time_zone, cadence.start_date, after=datetime.now(timezone.utc))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        cadence.status = "ACTIVE"
+        cadence.lease_owner = None
+        cadence.lease_expires_at = None
+    else:
+        if cadence.status == "RUNNING":
+            raise HTTPException(409, "A cadence run is active; wait for it to finish before cancelling.")
+        cadence.status = "CANCELLED"
+        cadence.next_run_at = None
+    cadence.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, campaign, "CADENCE_" + body.action.upper(), {"cadence_id": cadence.id})
+    db.commit()
+    return {"cadence": _cadence_dict(cadence), "message": "Cadence " + body.action + " successful."}
+
+@router.post("/api/campaigns/{campaign_id}/contacts/{contact_id}/reconcile-delivery")
+async def reconcile_delivery(campaign_id: str, contact_id: str, body: DeliveryReconcile, request: Request, db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    campaign = db.query(Campaign).filter_by(id=campaign_id, user_id=user.id).one_or_none()
+    if not campaign:
+        raise HTTPException(404, "Campaign not found.")
+    if campaign.cadence and campaign.cadence.status == "RUNNING":
+        raise HTTPException(409, "Wait for the cadence run to finish before reconciling delivery.")
+    contact = db.query(CampaignContact).filter_by(campaign_id=campaign.id, salesforce_contact_id=contact_id).one_or_none()
+    if not contact:
+        raise HTTPException(404, "Campaign contact not found.")
+    if contact.email_status not in {"UNKNOWN", "SENDING"}:
+        raise HTTPException(409, "Only UNKNOWN/SENDING email results need reconciliation.")
+    if body.outcome == "ACCEPTED":
+        contact.email_status = "ACCEPTED"
+        contact.email_sent_at = datetime.now(timezone.utc)
+        contact.last_error = body.note.strip() or "User confirmed the message appears in Outlook Sent Items."
+        latest = db.query(EmailSendLog).filter_by(campaign_id=campaign.id, salesforce_contact_id=contact_id).order_by(EmailSendLog.created_at.desc()).first()
+        if latest and latest.status in {"UNKNOWN", "SENDING"}:
+            latest.status = "ACCEPTED"
+            latest.sent_at = contact.email_sent_at
+            latest.failure_reason = None
+    else:
+        contact.email_status = "NOT_SENT"
+        contact.email_sent_at = None
+        contact.last_error = body.note.strip() or "User checked Outlook Sent Items and confirmed the message was not sent."
+        latest = db.query(EmailSendLog).filter_by(campaign_id=campaign.id, salesforce_contact_id=contact_id).order_by(EmailSendLog.created_at.desc()).first()
+        if latest and latest.status in {"UNKNOWN", "SENDING"}:
+            latest.status = "FAILED"
+            latest.failure_reason = "Manually reconciled: confirmed not sent. " + body.note.strip()
+    _audit(db, user, campaign, "EMAIL_DELIVERY_RECONCILED", {"contact_id": contact_id, "outcome": body.outcome})
+    db.commit()
+    return {"contact_id": contact_id, "email_status": contact.email_status, "message": "Delivery result reconciled. Daily quota remains consumed for this attempt."}
