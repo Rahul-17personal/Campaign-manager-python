@@ -1,5 +1,8 @@
 {% extends "base.html" %}
 {% block content %}
+{% if not user %}
+<section class="library-auth-required"><h1>Connect Salesforce</h1><p>Sign in with your Salesforce account to view campaign workspaces.</p><a class="primary-action" href="/auth/salesforce/login">Continue with Salesforce →</a></section>
+{% else %}
 <section class="library-hero">
   <div>
     <div class="library-kicker">PHASE 02 · CAMPAIGN MANAGEMENT</div>
@@ -73,7 +76,7 @@
               <span></span><button type="button" data-insert-html="<ul><li>List item</li></ul>" title="Bullet list">☷</button>
               <button type="button" data-insert-html="<a href='https://example.com'>Link text</a>" title="Insert link">↗</button>
             </div>
-            <textarea id="composer-html" rows="13" spellcheck="true" placeholder="Write your personalised email in HTML. Merge fields: {{firstName}}, {{lastName}}, {{fullName}}, {{email}}, {{accountName}}, {{industry}}, {{campaignName}}, {{senderName}}"></textarea>
+            <textarea id="composer-html" rows="13" spellcheck="true" placeholder="Write your personalised email in HTML. Merge fields: &#123;&#123;firstName&#125;&#125;, &#123;&#123;lastName&#125;&#125;, &#123;&#123;fullName&#125;&#125;, &#123;&#123;email&#125;&#125;, &#123;&#123;accountName&#125;&#125;, &#123;&#123;industry&#125;&#125;, &#123;&#123;campaignName&#125;&#125;, &#123;&#123;senderName&#125;&#125;"></textarea>
           </div>
           <div class="composer-attachments"><label for="composer-attachments">＋ Attach files</label><input id="composer-attachments" type="file" multiple hidden><span id="composer-attachment-names">No attachments selected · 8 files / 2.8 MB combined</span></div>
         </div>
@@ -138,7 +141,8 @@
   </section>
 </div>
 {% endif %}
+{% endif %}
 {% endblock %}
 {% block extra_scripts %}
-<script src="/static/campaign-library.js?v=20261223-workflow" defer></script>
+{% if user %}<script src="/static/campaign-library.js?v=20261223-workflow" defer></script>{% endif %}
 {% endblock %}
