@@ -93,6 +93,29 @@
       );
     }
 
+    if (campaign.cadence) {
+      const cadence = campaign.cadence;
+      const strip = document.createElement("div");
+      strip.className = "campaign-cadence-strip";
+      const summary = document.createElement("div");
+      summary.className = "campaign-cadence-summary";
+      const cadenceLabel = String(cadence.frequency || "Scheduled").toLowerCase() + " · " + String(cadence.status || "").toLowerCase();
+      summary.appendChild(textElement("strong", "", "◷ " + cadenceLabel));
+      summary.appendChild(textElement("small", "", "Run " + (cadence.run_count || 0) + " of " + (cadence.max_runs || 0) + " · Next: " + (cadence.next_run_at ? formatDate(cadence.next_run_at) : "not scheduled") + (cadence.time_zone ? " · " + cadence.time_zone : "")));
+      strip.appendChild(summary);
+      const cadenceActions = document.createElement("div");
+      cadenceActions.className = "campaign-cadence-actions";
+      if (cadence.status === "ACTIVE") {
+        cadenceActions.appendChild(cadenceButton(campaign.id, "pause", "Ⅱ Pause"));
+        cadenceActions.appendChild(cadenceButton(campaign.id, "cancel", "× Cancel"));
+      } else if (["PAUSED", "FAILED"].includes(cadence.status)) {
+        cadenceActions.appendChild(cadenceButton(campaign.id, "resume", "▶ Resume"));
+        cadenceActions.appendChild(cadenceButton(campaign.id, "cancel", "× Cancel"));
+      }
+      if (cadenceActions.childElementCount) strip.appendChild(cadenceActions);
+      card.appendChild(strip);
+    }
+
     const actions = document.createElement("div");
     actions.className = "saved-campaign-actions";
     const status = statusDescription(campaign);
@@ -131,6 +154,29 @@
     chip.className = "saved-stat";
     chip.append(textElement("small", "", label), textElement("strong", "", String(value)));
     return chip;
+  }
+
+  function cadenceButton(campaignId, action, label) {
+    const button = textElement("button", "soft-button cadence-action", label);
+    button.type = "button";
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      const previous = button.textContent;
+      button.textContent = "Updating…";
+      try {
+        const result = await api("/api/campaigns/" + encodeURIComponent(campaignId) + "/cadence", {
+          method: "PATCH",
+          body: JSON.stringify({action})
+        });
+        setMessage(result.message || "Cadence updated.");
+        await loadCampaigns();
+      } catch (error) {
+        setMessage(error.message, true);
+        button.disabled = false;
+        button.textContent = previous;
+      }
+    });
+    return button;
   }
 
   async function loadCampaigns() {
