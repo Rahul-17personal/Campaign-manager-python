@@ -69,78 +69,7 @@ el("save-campaign")?.addEventListener("click",async()=>{
       name:el("edit-name").value.trim(),lookback_days:Number(el("edit-lookback").value),filters
     })});
     message("edit-message","Saved "+result.name+".");
-    await 
-let candidateContacts=[];
-const selectedNewContactIds=new Set();
-
-function updateAddContactCount(){
-  const count=selectedNewContactIds.size;
-  if(el("add-contact-count"))el("add-contact-count").textContent=count+" selected · "+((detail?.contacts||[]).length+count)+"/50 total";
-  if(el("add-selected-contacts"))el("add-selected-contacts").disabled=count===0||((detail?.contacts||[]).length+count)>50;
-}
-function renderCandidateContacts(items){
-  candidateContacts=items||[];
-  const body=el("add-contact-results");body.replaceChildren();
-  const existing=new Set((detail?.contacts||[]).map(item=>item.salesforce_contact_id));
-  for(const item of candidateContacts){
-    const row=document.createElement("tr");
-    const selection=addCell(row,"");
-    const checkbox=document.createElement("input");
-    checkbox.type="checkbox";
-    checkbox.checked=selectedNewContactIds.has(item.id);
-    const alreadyAdded=existing.has(item.id);
-    const reachedLimit=(detail?.contacts||[]).length+selectedNewContactIds.size>=50&&!checkbox.checked;
-    checkbox.disabled=alreadyAdded||reachedLimit;
-    checkbox.setAttribute("aria-label","Add "+(item.name||"contact"));
-    checkbox.addEventListener("change",()=>{
-      if(checkbox.checked)selectedNewContactIds.add(item.id);else selectedNewContactIds.delete(item.id);
-      renderCandidateContacts(candidateContacts);updateAddContactCount();
-    });
-    selection.appendChild(checkbox);
-    addCell(row,item.name);
-    addCell(row,item.account_name);
-    addCell(row,item.email);
-    addCell(row,item.mobile_phone);
-    addCell(row,item.engaged?"Recent activity":"No recent activity");
-    const channel=detail?.campaign?.channel||"EMAIL";
-    const eligible=channel==="EMAIL"
-      ? Boolean(item.email)&&item.email_opt_out===false&&!item.engaged
-      : Boolean(item.mobile_phone)&&item.do_not_call===false&&!item.engaged;
-    addCell(row,alreadyAdded?"Already in campaign":eligible?"Potentially eligible":"Needs review");
-    body.appendChild(row);
-  }
-  if(!candidateContacts.length)body.innerHTML='<tr><td colspan="7" class="empty">No matching contacts. Try a different name or email.</td></tr>';
-  updateAddContactCount();
-}
-async function searchAdditionalContacts(){
-  const term=el("add-contact-search").value.trim();
-  if(!term)return message("add-contact-message","Enter a name or email to search.",true);
-  const button=el("search-add-contacts");button.disabled=true;button.textContent="Searching…";
-  try{
-    const params=new URLSearchParams({search:term,lookback_days:String(detail?.campaign?.lookback_days||90),limit:"100"});
-    const result=await api("/api/contacts/search?"+params.toString());
-    selectedNewContactIds.clear();
-    renderCandidateContacts(result.records||[]);
-    message("add-contact-message","Found "+(result.total_size||0)+" visible Salesforce contacts. Final eligibility is checked when adding.");
-  }catch(e){message("add-contact-message",e.message,true);}
-  finally{button.disabled=false;button.textContent="Search contacts";}
-}
-el("search-add-contacts")?.addEventListener("click",searchAdditionalContacts);
-el("add-contact-search")?.addEventListener("keydown",event=>{if(event.key==="Enter"){event.preventDefault();searchAdditionalContacts();}});
-el("add-selected-contacts")?.addEventListener("click",async()=>{
-  const button=el("add-selected-contacts");button.disabled=true;button.textContent="Validating…";
-  try{
-    const current=(detail?.contacts||[]).map(item=>item.salesforce_contact_id);
-    const merged=[...new Set([...current,...selectedNewContactIds])];
-    const result=await api("/api/campaigns/"+encodeURIComponent(id),{method:"PATCH",body:JSON.stringify({contact_ids:merged})});
-    selectedNewContactIds.clear();
-    message("add-contact-message","Added contacts. Campaign now contains "+result.contacts+" contacts.");
     await loadCampaign();
-  }catch(e){message("add-contact-message",e.message,true);}
-  finally{button.textContent="Add selected contacts";updateAddContactCount();}
-});
-
-loadCampaign();
   }catch(e){message("edit-message",e.message,true);}finally{button.disabled=false;}
 });
 el("save-contacts")?.addEventListener("click",async()=>{
@@ -273,4 +202,74 @@ function renderActivities(items){
   }
   if(!(items||[]).length)body.innerHTML='<tr><td colspan="7" class="empty">No provider activity yet.</td></tr>';
 }
+let candidateContacts=[];
+const selectedNewContactIds=new Set();
+
+function updateAddContactCount(){
+  const count=selectedNewContactIds.size;
+  if(el("add-contact-count"))el("add-contact-count").textContent=count+" selected · "+((detail?.contacts||[]).length+count)+"/50 total";
+  if(el("add-selected-contacts"))el("add-selected-contacts").disabled=count===0||((detail?.contacts||[]).length+count)>50;
+}
+function renderCandidateContacts(items){
+  candidateContacts=items||[];
+  const body=el("add-contact-results");body.replaceChildren();
+  const existing=new Set((detail?.contacts||[]).map(item=>item.salesforce_contact_id));
+  for(const item of candidateContacts){
+    const row=document.createElement("tr");
+    const selection=addCell(row,"");
+    const checkbox=document.createElement("input");
+    checkbox.type="checkbox";
+    checkbox.checked=selectedNewContactIds.has(item.id);
+    const alreadyAdded=existing.has(item.id);
+    const reachedLimit=(detail?.contacts||[]).length+selectedNewContactIds.size>=50&&!checkbox.checked;
+    checkbox.disabled=alreadyAdded||reachedLimit;
+    checkbox.setAttribute("aria-label","Add "+(item.name||"contact"));
+    checkbox.addEventListener("change",()=>{
+      if(checkbox.checked)selectedNewContactIds.add(item.id);else selectedNewContactIds.delete(item.id);
+      renderCandidateContacts(candidateContacts);updateAddContactCount();
+    });
+    selection.appendChild(checkbox);
+    addCell(row,item.name);
+    addCell(row,item.account_name);
+    addCell(row,item.email);
+    addCell(row,item.mobile_phone);
+    addCell(row,item.engaged?"Recent activity":"No recent activity");
+    const channel=detail?.campaign?.channel||"EMAIL";
+    const eligible=channel==="EMAIL"
+      ? Boolean(item.email)&&item.email_opt_out===false&&!item.engaged
+      : Boolean(item.mobile_phone)&&item.do_not_call===false&&!item.engaged;
+    addCell(row,alreadyAdded?"Already in campaign":eligible?"Potentially eligible":"Needs review");
+    body.appendChild(row);
+  }
+  if(!candidateContacts.length)body.innerHTML='<tr><td colspan="7" class="empty">No matching contacts. Try a different name or email.</td></tr>';
+  updateAddContactCount();
+}
+async function searchAdditionalContacts(){
+  const term=el("add-contact-search").value.trim();
+  if(!term)return message("add-contact-message","Enter a name or email to search.",true);
+  const button=el("search-add-contacts");button.disabled=true;button.textContent="Searching…";
+  try{
+    const params=new URLSearchParams({search:term,lookback_days:String(detail?.campaign?.lookback_days||90),limit:"100"});
+    const result=await api("/api/contacts/search?"+params.toString());
+    selectedNewContactIds.clear();
+    renderCandidateContacts(result.records||[]);
+    message("add-contact-message","Found "+(result.total_size||0)+" visible Salesforce contacts. Final eligibility is checked when adding.");
+  }catch(e){message("add-contact-message",e.message,true);}
+  finally{button.disabled=false;button.textContent="Search contacts";}
+}
+el("search-add-contacts")?.addEventListener("click",searchAdditionalContacts);
+el("add-contact-search")?.addEventListener("keydown",event=>{if(event.key==="Enter"){event.preventDefault();searchAdditionalContacts();}});
+el("add-selected-contacts")?.addEventListener("click",async()=>{
+  const button=el("add-selected-contacts");button.disabled=true;button.textContent="Validating…";
+  try{
+    const current=(detail?.contacts||[]).map(item=>item.salesforce_contact_id);
+    const merged=[...new Set([...current,...selectedNewContactIds])];
+    const result=await api("/api/campaigns/"+encodeURIComponent(id),{method:"PATCH",body:JSON.stringify({contact_ids:merged})});
+    selectedNewContactIds.clear();
+    message("add-contact-message","Added contacts. Campaign now contains "+result.contacts+" contacts.");
+    await loadCampaign();
+  }catch(e){message("add-contact-message",e.message,true);}
+  finally{button.textContent="Add selected contacts";updateAddContactCount();}
+});
+
 loadCampaign();
