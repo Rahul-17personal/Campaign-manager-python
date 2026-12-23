@@ -322,7 +322,7 @@ async def accounts_overview(
             )
             total_contact_count = int(count_result.get("records", [{}])[0].get("totalContacts") or 0)
             metrics_job_id = start_audience_metrics_job(
-                user.id, sf, contact_soql, total_contact_count, lookback_days
+                user.id, contact_soql, total_contact_count, lookback_days
             )
             metrics = get_audience_metrics_job(metrics_job_id, user.id)
         except Exception as exc:
