@@ -232,6 +232,8 @@ async def accounts_overview(
         (country, mapping["country"]), (state, mapping["state"]),
         (time_zone, mapping["time_zone"]), (hq_region, mapping["hq_region"]),
     ]
+    sort_key = sort_by.strip().lower()
+    direction = sort_order.strip().upper()
     clauses = []
     metrics = None
     if next_records_url:
