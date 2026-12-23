@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     salesforce_client_id: str = ""
     salesforce_client_secret: str = ""
     salesforce_login_url: str = "https://login.salesforce.com"
-    salesforce_redirect_uri: str = "http://127.0.0.1:8000/auth/salesforce/callback"
+    salesforce_redirect_uri: str = "http://localhost:8000/auth/salesforce/callback"
     salesforce_api_version: str = "v65.0"
     # Keep OAuth scopes aligned with the original Next.js application's proven request.
     salesforce_scopes: str = "api refresh_token"
