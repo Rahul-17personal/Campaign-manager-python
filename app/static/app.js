@@ -27,7 +27,7 @@ function accountSummary() {
   if(byId("load-contacts")) byId("load-contacts").disabled=selectedAccountIds.size===0;
 }
 function renderAccount(row) {
-  const tr=document.createElement("tr");
+  const tr=document.createElement("tr"); tr.dataset.accountId=row.id;
   const checkCell=document.createElement("td"), check=document.createElement("input");
   check.type="checkbox"; check.checked=selectedAccountIds.has(row.id); check.setAttribute("aria-label","Select "+(row.name||"account"));
   check.addEventListener("change",()=>{if(check.checked) selectedAccountIds.add(row.id); else selectedAccountIds.delete(row.id); accountSummary();});
@@ -59,12 +59,11 @@ byId("search-accounts")?.addEventListener("click",()=>loadAccounts(false));
 byId("load-more-accounts")?.addEventListener("click",()=>loadAccounts(true));
 byId("select-all-accounts")?.addEventListener("change",(event)=>{
   const checked=event.target.checked;
-  document.querySelectorAll("#account-rows input[type=checkbox]").forEach(box=>{
-    box.checked=checked;
-    const id=box.getAttribute("aria-label")?.replace(/^Select /,"");
-    const row=[...document.querySelectorAll("#account-rows tr")].find(tr=>tr.querySelector('input[aria-label="Select '+CSS.escape(id||"")+'"]'));
-    const accountId=row?.dataset.accountId;
-    if(accountId){if(checked)selectedAccountIds.add(accountId);else selectedAccountIds.delete(accountId);}
+  document.querySelectorAll("#account-rows tr[data-account-id]").forEach(row=>{
+    const box=row.querySelector("input[type=checkbox]");
+    if(box) box.checked=checked;
+    const accountId=row.dataset.accountId;
+    if(checked) selectedAccountIds.add(accountId); else selectedAccountIds.delete(accountId);
   });
   accountSummary();
 });
@@ -73,9 +72,10 @@ function updateSelectionCounts() {
   if(byId("selected-count")) byId("selected-count").textContent=selectedContactIds.size+" selected";
   if(byId("excluded-count")) byId("excluded-count").textContent=document.querySelectorAll("#contact-rows tr[data-engaged=true]").length+" engaged on this page";
   if(byId("create-campaign")) byId("create-campaign").disabled=selectedContactIds.size===0 || selectedContactIds.size>50 || !byId("campaign-name").value.trim();
+  document.querySelectorAll("#contact-rows input[type=checkbox]").forEach(box=>{if(!box.checked) box.disabled=selectedContactIds.size>=50;});
 }
 function renderContact(contact) {
-  const tr=document.createElement("tr"); tr.dataset.engaged=String(Boolean(contact.engaged)); tr.dataset.contactId=contact.id;
+  const tr=document.createElement("tr"); tr.dataset.engaged=String(Boolean(contact.engaged)); tr.dataset.contactId=contact.id; tr.dataset.emailOptOut=String(contact.email_opt_out); tr.dataset.dnc=String(contact.do_not_call);
   const first=document.createElement("td"), checkbox=document.createElement("input");
   checkbox.type="checkbox"; checkbox.checked=selectedContactIds.has(contact.id); checkbox.disabled=selectedContactIds.size>=50&&!checkbox.checked;
   checkbox.addEventListener("change",()=>{
@@ -167,7 +167,7 @@ byId("send-campaign")?.addEventListener("click",async()=>{
     setMessage("send-message","Outlook accepted: "+result.accepted_count+" · Failed: "+result.failed_count,false);
     await loadSavedCampaigns();
   }catch(error){setMessage("send-message",error.message,true);}
-  finally{button.disabled=false;button.textContent="Send personalized email batch";}
+  finally{button.disabled=false;button.textContent="Send through Outlook";}
 });
 async function loadSavedCampaigns() {
   const root=byId("saved-campaigns");if(!root)return;
