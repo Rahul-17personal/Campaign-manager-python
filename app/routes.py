@@ -40,11 +40,13 @@ class CampaignCreate(BaseModel):
     contact_ids: list[str] = Field(min_length=1, max_length=50)
     filters: dict = Field(default_factory=dict)
     lookback_days: int = Field(default=90, ge=1, le=3650)
+    salesforce_fields: dict = Field(default_factory=dict)
 
 class CampaignUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=255)
     lookback_days: int | None = Field(default=None, ge=1, le=3650)
     filters: dict | None = None
+    salesforce_fields: dict | None = None
     contact_ids: list[str] | None = Field(default=None, min_length=1, max_length=50)
     status: Literal["DRAFT", "READY", "ARCHIVED"] | None = None
 
@@ -462,6 +464,90 @@ async def contacts_search(request: Request, account_ids: str = "", account_id: s
         })
     return {"total_size": result.get("totalSize", len(output)), "records": output, "next_records_url": result.get("nextRecordsUrl"), "lookback_days": lookback_days}
 
+@router.get("/api/campaigns/metadata")
+async def campaign_metadata(request: Request, db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    sf = SalesforceClient(user, db)
+    try:
+        describe = await sf.describe("Campaign")
+        available = {item.get("name"): item for item in describe.get("fields", [])}
+        labels = {
+            "Type": "Campaign type",
+            "Status": "Campaign status",
+            "IsActive": "Active",
+            "StartDate": "Start date",
+            "EndDate": "End date",
+            "Description": "Description",
+            "ParentId": "Parent campaign",
+            "CampaignMemberRecordTypeId": "Campaign member type",
+            "CurrencyIsoCode": "Campaign currency",
+            "BudgetedCost": "Budgeted cost",
+            "ActualCost": "Actual cost",
+            "ExpectedResponse": "Expected response (%)",
+            "ExpectedRevenue": "Expected revenue",
+            "NumberSent": "Number sent",
+        }
+        fields = {}
+        for api_name, label in labels.items():
+            field = available.get(api_name)
+            fields[api_name] = {
+                "label": label,
+                "available": bool(field and field.get("createable")),
+                "type": field.get("type") if field else None,
+                "required": bool(field and field.get("createable") and field.get("nillable") is False),
+                "picklist_values": [
+                    {"label": item.get("label"), "value": item.get("value")}
+                    for item in (field.get("picklistValues") or []) if item.get("active")
+                ] if field else [],
+            }
+        parent_campaigns = []
+        if available.get("ParentId", {}).get("createable"):
+            try:
+                rows = await sf.query_all("SELECT Id, Name FROM Campaign ORDER BY Name LIMIT 200", 200)
+                parent_campaigns = [{"id": row["Id"], "name": row["Name"]} for row in rows if row.get("Id") and row.get("Name")]
+            except Exception:
+                parent_campaigns = []
+        member_record_types = []
+        if available.get("CampaignMemberRecordTypeId", {}).get("createable"):
+            try:
+                rows = await sf.query_all("SELECT Id, Name FROM RecordType WHERE SobjectType = 'CampaignMember' AND IsActive = true ORDER BY Name LIMIT 100", 100)
+                member_record_types = [{"id": row["Id"], "name": row["Name"]} for row in rows if row.get("Id") and row.get("Name")]
+            except Exception:
+                member_record_types = []
+        return {
+            "object_createable": bool(describe.get("createable")),
+            "campaign_owner": user.username or user.salesforce_user_id,
+            "fields": fields,
+            "parent_campaigns": parent_campaigns,
+            "campaign_member_record_types": member_record_types,
+        }
+    except Exception as exc:
+        raise HTTPException(502, "Salesforce Campaign metadata could not be loaded: " + str(exc))
+
+
+class EligibilityCheck(BaseModel):
+    contact_ids: list[str] = Field(min_length=1, max_length=50)
+    channel: Literal["EMAIL", "CALL"]
+    lookback_days: int = Field(default=90, ge=1, le=3650)
+
+
+@router.post("/api/contacts/eligibility")
+async def check_contact_eligibility(body: EligibilityCheck, request: Request, db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    try:
+        eligible, excluded = await validate_contacts(SalesforceClient(user, db), body.contact_ids, body.channel, body.lookback_days)
+    except Exception as exc:
+        raise HTTPException(422, "Eligibility check failed: " + str(exc))
+    return {
+        "channel": body.channel,
+        "selected_count": len(body.contact_ids),
+        "eligible_count": len(eligible),
+        "excluded_count": len(excluded),
+        "eligible": eligible,
+        "excluded": excluded,
+    }
+
+
 @router.post("/api/campaigns")
 async def create_campaign(body: CampaignCreate, request: Request, db: Session = Depends(get_db)):
     user=require_user(request,db); channel=body.channel.upper()
@@ -469,7 +555,7 @@ async def create_campaign(body: CampaignCreate, request: Request, db: Session = 
     try: eligible,excluded=await validate_contacts(SalesforceClient(user,db),body.contact_ids,channel,body.lookback_days)
     except Exception as exc: raise HTTPException(422,str(exc))
     if excluded: return JSONResponse(status_code=409,content={"message":"Selection did not pass eligibility validation.","eligible":eligible,"excluded":excluded})
-    campaign=Campaign(user_id=user.id,owner_salesforce_user_id=user.salesforce_user_id,name=body.name.strip(),channel=channel,filters=body.filters,lookback_days=body.lookback_days,status="READY")
+    campaign=Campaign(user_id=user.id,owner_salesforce_user_id=user.salesforce_user_id,name=body.name.strip(),channel=channel,filters=body.filters,salesforce_fields=body.salesforce_fields,lookback_days=body.lookback_days,status="READY")
     db.add(campaign); db.flush()
     for item in eligible:
         db.add(CampaignContact(campaign_id=campaign.id,salesforce_contact_id=item["salesforce_contact_id"],salesforce_account_id=item.get("salesforce_account_id"),first_name=item.get("first_name"),last_name=item.get("last_name"),email=item.get("email"),phone=item.get("phone"),mobile_phone=item.get("mobile_phone"),account_name=item.get("account_name"),account_industry=item.get("account_industry")))
@@ -477,9 +563,38 @@ async def create_campaign(body: CampaignCreate, request: Request, db: Session = 
     return {"id":campaign.id,"name":campaign.name,"channel":campaign.channel,"status":campaign.status,"contacts":len(eligible)}
 
 @router.get("/api/campaigns")
-async def list_campaigns(request: Request, db: Session = Depends(get_db)):
-    user=require_user(request,db)
-    return [{"id":c.id,"name":c.name,"channel":c.channel,"status":c.status,"contacts":len(c.contacts),"created_at":c.created_at.isoformat()} for c in db.query(Campaign).filter_by(user_id=user.id).order_by(Campaign.created_at.desc()).all()]
+async def list_campaigns(
+    request: Request,
+    channel: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    user = require_user(request, db)
+    query = db.query(Campaign).filter_by(user_id=user.id)
+    if channel:
+        normalized = channel.strip().upper()
+        if normalized not in {"EMAIL", "CALL"}:
+            raise HTTPException(422, "Channel must be EMAIL or CALL.")
+        query = query.filter(Campaign.channel == normalized)
+    campaigns = query.order_by(Campaign.created_at.desc()).all()
+    return [{
+        "id": c.id,
+        "name": c.name,
+        "channel": c.channel,
+        "status": c.status,
+        "contacts": len(c.contacts),
+        "associated_accounts": len({item.salesforce_account_id for item in c.contacts if item.salesforce_account_id}),
+        "created_at": c.created_at.isoformat(),
+        "salesforce_campaign_id": c.salesforce_campaign_id,
+        "sync_status": c.sync_status,
+        "email_accepted": sum(1 for item in c.contacts if item.email_status == "ACCEPTED"),
+        "email_failed": sum(1 for item in c.contacts if item.email_status == "FAILED"),
+        "email_unknown": sum(1 for item in c.contacts if item.email_status in {"UNKNOWN", "SENDING"}),
+        "email_ready": sum(1 for item in c.contacts if item.email_status in {"NOT_SENT", "FAILED"}),
+        "call_ready": sum(1 for item in c.contacts if item.call_status in {"NOT_STARTED", "FAILED"}),
+        "call_completed": sum(1 for item in c.contacts if item.call_status == "COMPLETED"),
+        "call_failed": sum(1 for item in c.contacts if item.call_status == "FAILED"),
+        "cadence": _cadence_dict(c.cadence),
+    } for c in campaigns]
 
 @router.post("/api/campaigns/{campaign_id}/send")
 async def send_campaign(campaign_id: str, body: EmailSend, request: Request, db: Session = Depends(get_db)):
@@ -623,8 +738,26 @@ async def sync_campaign(campaign_id: str, request: Request, db: Session = Depend
     sf=SalesforceClient(user,db)
     try:
         if not campaign.salesforce_campaign_id:
-            created=await sf.create("Campaign",{"Name":campaign.name,"Type":"Other","Status":"In Progress"})
-            campaign.salesforce_campaign_id=created["id"]
+            described = await sf.describe("Campaign")
+            fields_by_name = {item.get("name"): item for item in described.get("fields", [])}
+            supplied = campaign.salesforce_fields or {}
+            values = {"Name": campaign.name}
+            allowed_fields = {
+                "Type", "Status", "IsActive", "StartDate", "EndDate", "Description",
+                "ParentId", "CampaignMemberRecordTypeId", "CurrencyIsoCode",
+                "BudgetedCost", "ActualCost", "ExpectedResponse", "ExpectedRevenue", "NumberSent",
+            }
+            for field_name, value in supplied.items():
+                if field_name not in allowed_fields or value in (None, ""):
+                    continue
+                field_info = fields_by_name.get(field_name)
+                if field_info and field_info.get("createable"):
+                    values[field_name] = value
+            owner_info = fields_by_name.get("OwnerId")
+            if owner_info and owner_info.get("createable"):
+                values["OwnerId"] = user.salesforce_user_id
+            created = await sf.create("Campaign", values)
+            campaign.salesforce_campaign_id = created["id"]
         member_rows=[{"CampaignId":campaign.salesforce_campaign_id,"ContactId":c.salesforce_contact_id,"Status":"Sent" if c.email_status=="ACCEPTED" else "Responded"} for c in campaign.contacts]
         results=await sf.composite_create("CampaignMember",member_rows)
         campaign.sync_status="COMPLETED" if all(x.get("success") for x in results) else "PARTIAL"
@@ -1019,7 +1152,7 @@ async def campaign_detail(campaign_id: str, request: Request, db: Session = Depe
         "campaign": {
             "id": campaign.id, "name": campaign.name, "channel": campaign.channel,
             "status": campaign.status, "archived_at": campaign.archived_at.isoformat() if campaign.archived_at else None,
-            "filters": campaign.filters, "lookback_days": campaign.lookback_days,
+            "filters": campaign.filters, "salesforce_fields": campaign.salesforce_fields or {}, "lookback_days": campaign.lookback_days,
             "salesforce_campaign_id": campaign.salesforce_campaign_id, "salesforce_sync_status": campaign.sync_status,
             "created_at": campaign.created_at.isoformat(), "updated_at": campaign.updated_at.isoformat(),
             "contact_count": len(contacts), "associated_account_count": len(account_map),
@@ -1058,7 +1191,7 @@ async def update_campaign(campaign_id: str, body: CampaignUpdate, request: Reque
         raise HTTPException(404, "Campaign not found.")
     if campaign.cadence and campaign.cadence.status == "RUNNING":
         raise HTTPException(409, "A campaign cannot be edited while a cadence run is in progress.")
-    if body.name is None and body.lookback_days is None and body.filters is None and body.contact_ids is None and body.status is None:
+    if body.name is None and body.lookback_days is None and body.filters is None and body.salesforce_fields is None and body.contact_ids is None and body.status is None:
         raise HTTPException(422, "Provide at least one campaign field to update.")
     if body.contact_ids is not None:
         if len(set(body.contact_ids)) != len(body.contact_ids):
@@ -1109,6 +1242,8 @@ async def update_campaign(campaign_id: str, body: CampaignUpdate, request: Reque
         campaign.lookback_days = body.lookback_days
     if body.filters is not None:
         campaign.filters = body.filters
+    if body.salesforce_fields is not None:
+        campaign.salesforce_fields = body.salesforce_fields
     if body.status is not None:
         campaign.status = body.status
         campaign.archived_at = datetime.now(timezone.utc) if body.status == "ARCHIVED" else None
