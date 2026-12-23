@@ -445,6 +445,46 @@ async def report_summary(request: Request, db: Session = Depends(get_db)):
       "email_failed":sum(1 for c in campaigns for x in c.contacts if x.email_status=="FAILED"),
       "campaigns":[{"id":c.id,"name":c.name,"channel":c.channel,"status":c.status,"contacts":len(c.contacts)} for c in campaigns]}
 
+@router.get("/api/integrations/outlook/status")
+async def outlook_status(request: Request, db: Session = Depends(get_db)):
+    require_user(request, db)
+    try:
+        identity = await verify_power_automate()
+        return {"connected": True, "sender_email": identity["sender_email"], "display_name": identity["display_name"]}
+    except Exception as exc:
+        return {"connected": False, "error": str(exc)}
+
+@router.post("/api/integrations/salesforce/sync-outlook-activities")
+async def sync_outlook_activities(request: Request, limit: int = Query(50, ge=1, le=200), db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    pending = db.query(ActivityEvent).filter(ActivityEvent.user_id == user.id, ActivityEvent.provider == "OUTLOOK", ActivityEvent.sync_status.in_(["FAILED", "PENDING"])).order_by(ActivityEvent.created_at.asc()).limit(limit).all()
+    sf = SalesforceClient(user, db)
+    synced = failed = skipped = 0
+    for activity in pending:
+        campaign = db.query(Campaign).filter_by(id=activity.campaign_id, user_id=user.id).one_or_none() if activity.campaign_id else None
+        contact = db.query(CampaignContact).filter_by(campaign_id=campaign.id, salesforce_contact_id=activity.salesforce_contact_id).one_or_none() if campaign and activity.salesforce_contact_id else None
+        if not campaign or not contact:
+            activity.sync_status = "UNMATCHED"
+            skipped += 1
+            continue
+        payload = activity.payload if isinstance(activity.payload, dict) else {}
+        contact_data = {
+            "salesforce_contact_id": contact.salesforce_contact_id,
+            "salesforce_account_id": contact.salesforce_account_id,
+            "email": contact.email, "first_name": contact.first_name, "last_name": contact.last_name,
+            "account_name": contact.account_name, "account_industry": contact.account_industry,
+        }
+        try:
+            task_id, _ = await log_outlook_email_task(sf, campaign, contact_data, str(payload.get("subject") or campaign.name), str(payload.get("sender") or user.username or ""), activity.event_at.isoformat())
+            activity.salesforce_task_id = task_id
+            activity.sync_status = "SYNCED"
+            synced += 1
+        except Exception as exc:
+            activity.sync_status = "FAILED"
+            activity.payload = {**payload, "_sync_error": str(exc)[:1000]}
+            failed += 1
+    db.commit()
+    return {"checked": len(pending), "synced": synced, "failed": failed, "unmatched": skipped}
 @router.get("/api/integrations/reply/status")
 async def reply_status(request: Request, db: Session = Depends(get_db)):
     require_user(request,db)
