@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-head">
+  <div><div class="eyebrow">CAMPAIGN LIBRARY</div><h1 id="campaign-title">Loading campaign…</h1><p id="campaign-subtitle">Campaign configuration, delivery outcomes and activity history.</p></div>
+  <div class="toolbar-actions"><a class="button button-light" href="/">← Workspace</a><a class="button button-light" href="/reports">Reports</a></div>
+</section>
+{% if not user %}
+<div class="empty-block">Connect Salesforce to access this campaign. <a href="/auth/salesforce/login">Continue with Salesforce</a></div>
+{% else %}
+<div id="campaign-error" class="message error" role="status"></div>
+<div id="campaign-overview" class="metric-grid">
+  <div class="metric-card"><span>Contacts</span><strong id="m-contacts">—</strong><small>Saved audience</small></div>
+  <div class="metric-card"><span>Accounts</span><strong id="m-accounts">—</strong><small>Associated accounts</small></div>
+  <div class="metric-card"><span>Emails accepted</span><strong id="m-accepted">—</strong><small>Outlook accepted</small></div>
+  <div class="metric-card"><span>Calls completed</span><strong id="m-calls">—</strong><small>Orum dispositions</small></div>
+</div>
+<section class="panel">
+  <div class="panel-heading"><div><div class="eyebrow">CAMPAIGN SETTINGS</div><h2>Edit campaign</h2><p>Changes to contact selection are revalidated against Salesforce before saving.</p></div><span id="campaign-status" class="tag">—</span></div>
+  <div class="edit-grid">
+    <label>Campaign name<input id="edit-name" maxlength="255"></label>
+    <label>Channel<input id="edit-channel" disabled></label>
+    <label>Engagement lookback (days)<input id="edit-lookback" type="number" min="1" max="3650"></label>
+  </div>
+  <label class="block-label">Filter JSON (advanced)<textarea id="edit-filters" rows="4"></textarea></label>
+  <div class="toolbar-actions">
+    <button class="button button-primary" id="save-campaign">Save changes</button>
+    <button class="button button-light" id="archive-campaign">Archive campaign</button>
+    <button class="button button-light" id="restore-campaign" hidden>Restore campaign</button>
+    <button class="button button-light" id="sync-campaign">Sync with Salesforce</button>
+    <a class="button button-light" id="orum-export" hidden>Download Orum CSV</a>
+  </div>
+  <div id="edit-message" class="message" role="status"></div>
+</section>
+<section class="panel">
+  <div class="panel-heading"><div><div class="eyebrow">AUDIENCE</div><h2>Saved contacts</h2><p>Remove only contacts that have not been sent or called. Uncertain delivery must be reconciled first.</p></div></div>
+  <div class="table-wrap"><table><thead><tr><th>Keep</th><th>Contact</th><th>Account</th><th>Email</th><th>Mobile</th><th>Email status</th><th>Call status</th><th>Last error/result</th></tr></thead><tbody id="campaign-contacts"><tr><td colspan="8" class="empty">Loading contacts…</td></tr></tbody></table></div>
+  <div class="toolbar"><span id="contact-edit-summary" class="muted"></span><button class="button button-primary" id="save-contacts">Save contact selection</button></div>
+  <div id="contact-message" class="message" role="status"></div>
+</section>
+<section class="panel" id="manual-email-panel">
+  <div class="panel-heading"><div><div class="eyebrow">OUTLOOK</div><h2>Send or resume email campaign</h2><p>Previously accepted, unknown or skipped recipients are not automatically re-sent by a manual batch.</p></div></div>
+  <div class="edit-grid">
+    <label>Subject<input id="detail-email-subject" placeholder="Email subject"></label>
+    <label>CC<input id="detail-email-cc" placeholder="person@example.com"></label>
+    <label>BCC<input id="detail-email-bcc" placeholder="audit@example.com"></label>
+  </div>
+  <label class="block-label">HTML email<textarea id="detail-email-html" rows="7" placeholder="Merge fields: {{firstName}}, {{lastName}}, {{fullName}}, {{email}}, {{accountName}}, {{industry}}, {{campaignName}}, {{senderName}}"></textarea></label>
+  <label class="block-label">Attachments<input id="detail-attachments" type="file" multiple></label>
+  <button class="button button-primary" id="detail-send">Send through Outlook</button>
+  <div id="detail-send-message" class="message" role="status"></div>
+</section>
+<section class="panel" id="cadence-panel">
+  <div class="panel-heading"><div><div class="eyebrow">AUTOMATION</div><h2>Email cadence</h2><p>Schedule repeat outreach with timezone-aware daily or weekly timing. A delivery-uncertain run is automatically paused.</p></div><span id="cadence-status" class="tag">Not scheduled</span></div>
+  <div class="edit-grid">
+    <label>Frequency<select id="cad-frequency"><option value="DAILY">Daily</option><option value="WEEKLY">Weekly</option></select></label>
+    <label>Repeat every<input id="cad-interval" type="number" min="1" max="30" value="1"></label>
+    <label>Send time<input id="cad-send-time" type="time" value="10:00"></label>
+    <label>Time zone<input id="cad-time-zone" value="Asia/Kolkata"></label>
+    <label>Start date<input id="cad-start-date" type="date"></label>
+    <label>Maximum runs<input id="cad-max-runs" type="number" min="1" max="30" value="4"></label>
+  </div>
+  <div id="cad-days" class="weekday-row">
+    <label><input type="checkbox" value="1"> Mon</label><label><input type="checkbox" value="2"> Tue</label><label><input type="checkbox" value="3"> Wed</label><label><input type="checkbox" value="4"> Thu</label><label><input type="checkbox" value="5"> Fri</label><label><input type="checkbox" value="6"> Sat</label><label><input type="checkbox" value="0"> Sun</label>
+  </div>
+  <div class="edit-grid">
+    <label>Cadence email subject<input id="cad-subject" placeholder="Follow-up: {{accountName}}"></label>
+    <label>Cadence CC<input id="cad-cc"></label>
+    <label>Cadence BCC<input id="cad-bcc"></label>
+  </div>
+  <label class="block-label">Cadence HTML<textarea id="cad-html" rows="6" placeholder="Hello {{firstName}}, …"></textarea></label>
+  <label class="block-label">Cadence attachments<input id="cad-attachments" type="file" multiple></label>
+  <div class="toolbar-actions">
+    <button class="button button-primary" id="save-cadence">Save / replace cadence</button>
+    <button class="button button-light" id="pause-cadence" hidden>Pause</button>
+    <button class="button button-light" id="resume-cadence" hidden>Resume</button>
+    <button class="button button-light" id="cancel-cadence" hidden>Cancel</button>
+  </div>
+  <div id="cadence-next-run" class="muted"></div>
+  <div id="cadence-message" class="message" role="status"></div>
+  <div class="table-wrap"><table><thead><tr><th>Run</th><th>Status</th><th>Attempted</th><th>Accepted</th><th>Failed</th><th>Skipped</th><th>Unknown</th><th>Started</th></tr></thead><tbody id="cadence-runs"><tr><td colspan="8" class="empty">No cadence runs yet.</td></tr></tbody></table></div>
+</section>
+<section class="panel">
+  <div class="panel-heading"><div><div class="eyebrow">DELIVERY RECOVERY</div><h2>Reconcile uncertain emails</h2><p>Check Outlook Sent Items before choosing an outcome. An unresolved contact blocks cadence resume.</p></div></div>
+  <div id="unknown-deliveries" class="campaign-list"><div class="empty-block">No uncertain deliveries.</div></div>
+</section>
+<section class="panel">
+  <div class="panel-heading"><div><div class="eyebrow">ACTIVITY HISTORY</div><h2>Outlook, Reply.io and Orum events</h2><p>Provider activity and Salesforce Task synchronization status.</p></div></div>
+  <div class="table-wrap"><table><thead><tr><th>Date</th><th>Provider</th><th>Event</th><th>Contact</th><th>Sync</th><th>Salesforce Task</th><th>Error</th></tr></thead><tbody id="campaign-activity"><tr><td colspan="7" class="empty">No activity events yet.</td></tr></tbody></table></div>
+</section>
+{% endif %}
+<script>window.CAMPAIGN_ID = {{ campaign_id|tojson }};</script>
+<script src="/static/campaign.js" defer></script>
+{% endblock %}
