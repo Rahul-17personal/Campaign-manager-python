@@ -89,7 +89,7 @@ The discovery workspace uses searchable multi-select filters for Country, Indust
 
 Account results are paged in 100-row keyset batches ordered by Account Name and ID. The engagement calculation is started once for the complete matching Account audience, not one page at a time. It scans matching Contacts in batches of 500, aggregates recent Task activity by Contact and includes EmailMessageRelation records. Per-Account totals, engaged and non-engaged counts are returned when the job completes; the UI unlocks the corresponding Min/Max fields only after the metrics are complete.
 
-**Deployment note:** the current audience-metrics job registry is process-local memory with a 30-minute TTL. It is appropriate for local development and a single web process. Before running multiple Uvicorn workers or multiple web replicas, move this job registry/progress state to a shared store such as Redis or a database-backed job table; otherwise a poll routed to another process will not find the job.
+**Audience metrics job state:** job ownership, status, progress, summary and errors are stored in the shared `audience_metrics_jobs` SQL table. Poll requests can therefore be served by another Uvicorn worker and do not depend on the in-memory dictionary of the worker that started the task. The async calculation itself runs in the web process that accepted the search. If that process stops, a job with no database heartbeat for 15 minutes is marked failed so the user can start a fresh search.
 
 ## Deployment topology
 
