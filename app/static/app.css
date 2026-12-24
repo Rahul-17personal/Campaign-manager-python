@@ -650,3 +650,13 @@ body.modal-open{overflow:hidden}
  .about-app-identity{min-width:0}
  .about-capabilities-grid{grid-template-columns:1fr}
 }
+
+
+/* Surface Contact search errors beside the Next action, not at the top of the page. */
+.selection-footer-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.contact-load-message{max-width:420px;font-size:10px;line-height:1.45;color:#a94f46;text-align:right}
+.contact-load-message:empty{display:none}
+@media(max-width:720px){
+ .selection-footer-actions{width:100%;justify-content:flex-start}
+ .contact-load-message{text-align:left;max-width:100%;flex-basis:100%}
+}
