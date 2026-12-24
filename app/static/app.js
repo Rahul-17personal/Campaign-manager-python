@@ -726,7 +726,16 @@ function updateSelectionCounts() {
       : (selectedAccountIds.size ? "Choose Next: Review contacts to load the selected Accounts." : "Select an Account to load matching contacts.");
   if (byId("contact-activity-window")) byId("contact-activity-window").textContent = (Number(byId("lookback-days")?.value || 90)) + " days";
   if (byId("eligibility-lookback")) byId("eligibility-lookback").textContent = String(Number(byId("lookback-days")?.value || 90));
-  if (byId("create-campaign")) { const fields = campaignMetadata?.fields || {}; const metaReady = Boolean(campaignMetadata?.object_createable) && (!fields.Type?.available || Boolean(byId("sf-campaign-type")?.value)) && (!fields.Status?.available || Boolean(byId("sf-campaign-status")?.value)); byId("create-campaign").disabled = count === 0 || count > 50 || !byId("campaign-name")?.value.trim() || !metaReady; }
+  if (byId("create-campaign")) {
+    const fields = campaignMetadata?.fields || {};
+    const metaReady = Boolean(campaignMetadata?.object_createable)
+      && (!fields.Type?.available || Boolean(byId("sf-campaign-type")?.value))
+      && (!fields.Status?.available || Boolean(byId("sf-campaign-status")?.value));
+    const eligibility = eligibilityResults[currentChannel()];
+    const eligibilityReady = Boolean(eligibility && eligibility.eligible_count === count && eligibility.channel === currentChannel());
+    byId("create-campaign").disabled = count === 0 || count > 50
+      || !byId("campaign-name")?.value.trim() || !metaReady || !eligibilityReady;
+  }
   if (byId("load-contacts")) byId("load-contacts").disabled = selectedAccountIds.size === 0;
   if (byId("load-more-contacts")) byId("load-more-contacts").disabled = contactAutoSelecting;
   document.querySelectorAll("#contact-rows input[type=checkbox]").forEach((box) => {
@@ -744,7 +753,7 @@ function updateSelectionCounts() {
 
 function contactMatchesFilter(contact) {
   const query = (byId("contact-search")?.value || "").trim().toLowerCase();
-  if (query && ![contact.name, contact.email, contact.account_name, contact.title].some((value) => String(value || "").toLowerCase().includes(query))) return false;
+  if (query && ![contact.name, contact.email, contact.phone, contact.mobile_phone, contact.title].some((value) => String(value || "").toLowerCase().includes(query))) return false;
   if (contactFilter === "not-engaged") return !contact.engaged;
   if (contactFilter === "email") return Boolean(contact.email_engaged);
   if (contactFilter === "call") return Boolean(contact.call_engaged);
@@ -992,6 +1001,14 @@ async function checkSelectedEligibility(channel) {
       body: JSON.stringify({contact_ids: selectedContactList(), channel, lookback_days: Number(byId("lookback-days")?.value || 90)})
     });
     eligibilityResults[channel] = result;
+    const eligibleIds = new Set((result.eligible || []).map(item => item.salesforce_contact_id));
+    for (const id of [...selectedContactIds]) {
+      if (!eligibleIds.has(id)) selectedContactIds.delete(id);
+    }
+    if (result.excluded_count > 0) {
+      eligibilityResults[channel === "EMAIL" ? "CALL" : "EMAIL"] = null;
+    }
+    renderContactRows();
     updateSelectionCounts();
     if (result.excluded?.length) {
       const reasons = result.excluded.slice(0, 5).map((item) => (item.name || item.id) + ": " + (item.reasons || []).join(", ")).join(" | ");
@@ -1157,20 +1174,15 @@ async function createCampaign() {
   const channel = currentChannel();
   if (!name) return setMessage("campaign-message", "Enter a campaign name.", true);
   if (selectedContactIds.size < 1 || selectedContactIds.size > 50) return setMessage("campaign-message", "Select between 1 and 50 contacts.", true);
+  const eligibility = eligibilityResults[channel];
+  if (!eligibility || eligibility.channel !== channel || eligibility.eligible_count !== selectedContactIds.size) {
+    return setMessage("campaign-message", channel === "CALL"
+      ? "Run Check calling eligibility and review the results before saving."
+      : "Run Check email eligibility and review the results before saving.", true);
+  }
   button.disabled = true;
-  button.textContent = "Validating eligibility…";
+  button.textContent = "Saving campaign…";
   try {
-    const eligibility = await jsonFetch("/api/contacts/eligibility", {
-      method: "POST",
-      body: JSON.stringify({contact_ids: selectedContactList(), channel, lookback_days: Number(byId("lookback-days")?.value || 90)})
-    });
-    if (eligibility.excluded_count > 0) {
-      eligibilityResults[channel] = eligibility;
-      updateSelectionCounts();
-      const reasons = (eligibility.excluded || []).slice(0, 6).map((item) => (item.name || item.id) + ": " + (item.reasons || []).join(", ")).join(" | ");
-      throw new Error(eligibility.eligible_count + " eligible and " + eligibility.excluded_count + " excluded. Review the eligibility reasons: " + reasons);
-    }
-    button.textContent = "Saving campaign…";
     const payload = {
       name,
       channel,
