@@ -1,7 +1,7 @@
 import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Depends
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
@@ -75,4 +75,12 @@ async def campaign_page(campaign_id: str, request: Request, db: Session = Depend
 async def reports_page(request: Request, db: Session = Depends(get_db)):
     user = current_user(request, db)
     return templates.TemplateResponse(request=request, name="reports.html",
+                                      context={"user": user, "settings": settings})
+
+@app.get("/about", response_class=HTMLResponse)
+async def about_page(request: Request, db: Session = Depends(get_db)):
+    user = current_user(request, db)
+    if not user:
+        return RedirectResponse("/", status_code=303)
+    return templates.TemplateResponse(request=request, name="about.html",
                                       context={"user": user, "settings": settings})
