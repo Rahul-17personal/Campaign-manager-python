@@ -605,3 +605,22 @@ body.modal-open{overflow:hidden}
  .account-search-field{grid-column:auto}
  .account-range-filter{grid-template-columns:minmax(95px,1fr) minmax(55px,.7fr) minmax(55px,.7fr)}
 }
+
+/* Prevent the generic criteria label rule from stacking filter checkboxes vertically. */
+.criteria-grid .multi-select-menu .multi-select-select-all,
+.criteria-grid .multi-select-menu .multi-select-option{
+  flex-direction:row;
+  align-items:center;
+  justify-content:flex-start;
+}
+.criteria-grid .multi-select-menu .multi-select-option{
+  width:100%;
+  line-height:1.25;
+}
+.contact-stage-panel:not([hidden]){
+  animation:contact-stage-reveal .22s ease-out;
+}
+@keyframes contact-stage-reveal{
+  from{opacity:0;transform:translateY(7px)}
+  to{opacity:1;transform:translateY(0)}
+}
