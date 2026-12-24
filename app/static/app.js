@@ -255,6 +255,7 @@ function accountSummary() {
     contactAccountsSignature = accountSignature;
     contactSearchGeneration += 1;
     loadingMoreContacts = false;
+    if (byId("load-contacts")) byId("load-contacts").innerHTML = "Next: Review contacts <b>→</b>";
     contactAutoSelectionRun += 1;
     contactAutoSelecting = false;
     contactSelectionTouched = false;
@@ -1059,6 +1060,7 @@ byId("campaign-name")?.addEventListener("input", updateSelectionCounts);
 byId("lookback-days")?.addEventListener("change", () => {
   if (byId("lookback-display")) byId("lookback-display").value = byId("lookback-days").value + " days";
   eligibilityResults = {EMAIL: null, CALL: null};
+  updateSelectionCounts();
 });
 byId("contact-search")?.addEventListener("input", renderContactRows);
 document.querySelectorAll("[data-contact-filter]").forEach((button) => button.addEventListener("click", () => setContactFilter(button.dataset.contactFilter)));
@@ -1067,6 +1069,7 @@ byId("check-call-eligibility")?.addEventListener("click", () => checkSelectedEli
 byId("change-accounts")?.addEventListener("click", () => {
   contactSearchGeneration += 1;
   loadingMoreContacts = false;
+  if (byId("load-contacts")) byId("load-contacts").innerHTML = "Next: Review contacts <b>→</b>";
   contactAutoSelectionRun += 1;
   contactAutoSelecting = false;
   contactSelectionTouched = false;
