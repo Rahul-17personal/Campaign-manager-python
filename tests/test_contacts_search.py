@@ -69,6 +69,8 @@ class FakeSalesforceClient:
 
     async def query(self, soql):
         self.queries.append(soql)
+        if "FROM Account" in soql:
+            return {"records": [{"Id": ACCOUNT_ID}], "totalSize": 1}
         if "SELECT COUNT(Id) totalContacts" in soql:
             return {"records": [{"totalContacts": len(CONTACTS)}], "totalSize": 1}
         if "Name >" in soql:
@@ -109,16 +111,18 @@ def test_selected_account_contact_search_works_and_paginates(monkeypatch):
 
     first_page, second_page = asyncio.run(scenario())
 
-    assert "AccountId IN ('" + ACCOUNT_ID + "')" in sf.queries[0]
-    assert "AccountId IN ('" + ACCOUNT_ID + "')" in sf.queries[1]
-    assert "ORDER BY Name, Id LIMIT 3" in sf.queries[1]
+    contact_queries = [query for query in sf.queries if "FROM Contact" in query]
+    assert any("SELECT Id FROM Account WHERE Id IN ('" + ACCOUNT_ID + "')" in query for query in sf.queries)
+    assert "AccountId IN ('" + ACCOUNT_ID + "')" in contact_queries[0]
+    assert "AccountId IN ('" + ACCOUNT_ID + "')" in contact_queries[1]
+    assert "ORDER BY Name, Id LIMIT 3" in contact_queries[0]
     assert first_page["total_size"] == 3
     assert [item["name"] for item in first_page["records"]] == ["Alpha Contact", "O'Reilly Contact"]
     assert first_page["next_records_url"].startswith(routes.CONTACT_SEARCH_CURSOR_PREFIX)
     assert second_page["total_size"] == 3
     assert [item["name"] for item in second_page["records"]] == ["Zulu Contact"]
     assert second_page["next_records_url"] is None
-    assert "Name > 'O\\'Reilly Contact'" in sf.queries[-1]
+    assert "Name > 'O\\'Reilly Contact'" in contact_queries[-1]
 
 
 def test_contact_search_cursor_cannot_be_reused_by_another_user(monkeypatch):
