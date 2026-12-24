@@ -548,7 +548,7 @@ async def contacts_search(
             "account": "AccountId", "name": "Name", "first_name": "FirstName", "last_name": "LastName",
             "email": settings.sf_contact_email_field, "phone": settings.sf_contact_phone_field,
             "mobile_phone": settings.sf_contact_mobile_phone_field, "email_opt_out": settings.sf_contact_opt_out_field,
-            "do_not_call": settings.sf_contact_do_not_call_field,
+            "do_not_call": settings.sf_contact_do_not_call_field, "title": "Title",
         }
         if "Name" not in readable or "AccountId" not in readable:
             raise HTTPException(422, "This Salesforce user must have Contact Name and AccountId read access.")
@@ -654,6 +654,7 @@ async def contacts_search(
         output.append({
             "id": contact_id, "account_id": row.get("AccountId"),
             "name": row.get("Name"), "first_name": row.get("FirstName"), "last_name": row.get("LastName"),
+            "title": row.get("Title"),
             "email": row.get(settings.sf_contact_email_field), "phone": row.get(settings.sf_contact_phone_field),
             "mobile_phone": row.get(settings.sf_contact_mobile_phone_field),
             "email_opt_out": row.get(settings.sf_contact_opt_out_field),
