@@ -20,16 +20,19 @@ class FakeSalesforceClient:
 
     async def query_all(self, soql, max_records=5000):
         if "FROM Task" in soql:
-            # SOQL logical NOT is written before the complete field expression.
-            # It must not be placed between Subject and LIKE or wrapped as NOT (...).
-            assert "Subject NOT LIKE" not in soql
-            assert "OR NOT Subject LIKE '[CM-OUTLOOK:%'" in soql
-            assert "OR NOT (" not in soql
-            return [
-                {"WhoId": "003000000000001", "TaskSubtype": "Email"},
-                {"WhoId": "003000000000003", "TaskSubtype": "Call"},
-            ]
+            # Match the three aggregate TaskSubtype queries used by the original app.
+            # The audience metrics query must not add a Subject predicate.
+            assert "Subject" not in soql
+            assert "GROUP BY WhoId" in soql
+            if "TaskSubtype = 'Email'" in soql:
+                return [{"WhoId": "003000000000001"}]
+            if "TaskSubtype = 'Call'" in soql:
+                return [{"WhoId": "003000000000003"}]
+            if "(TaskSubtype = null OR TaskSubtype NOT IN ('Email', 'Call'))" in soql:
+                return [{"WhoId": "003000000000002"}]
+            raise AssertionError("Unexpected Task SOQL: " + soql)
         if "FROM EmailMessageRelation" in soql:
+            assert "Subject" not in soql
             return [{"RelationId": "003000000000001"}]
         raise AssertionError("Unexpected SOQL: " + soql)
 
@@ -75,14 +78,15 @@ def test_account_metrics_are_calculated_per_account_and_scoped_to_user(monkeypat
     assert snapshot["status"] == "completed"
     assert snapshot["processed_contacts"] == 4
     assert snapshot["summary"]["total_contacts"] == 4
-    assert snapshot["summary"]["engaged"] == 2
-    assert snapshot["summary"]["not_engaged"] == 2
+    assert snapshot["summary"]["engaged"] == 3
+    assert snapshot["summary"]["not_engaged"] == 1
     assert snapshot["summary"]["email_engaged"] == 1
     assert snapshot["summary"]["call_engaged"] == 1
+    assert snapshot["summary"]["task_engaged"] == 1
     assert snapshot["summary"]["by_account"]["001000000000001"] == {
         "total_contacts": 3,
-        "engaged_contacts": 2,
-        "not_engaged_contacts": 1,
+        "engaged_contacts": 3,
+        "not_engaged_contacts": 0,
     }
     assert snapshot["summary"]["by_account"]["001000000000002"] == {
         "total_contacts": 1,
