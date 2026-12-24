@@ -115,7 +115,7 @@ def test_selected_account_contact_search_works_and_paginates(monkeypatch):
     assert any("SELECT Id FROM Account WHERE Id IN ('" + ACCOUNT_ID + "')" in query for query in sf.queries)
     assert "AccountId IN ('" + ACCOUNT_ID + "')" in contact_queries[0]
     assert "AccountId IN ('" + ACCOUNT_ID + "')" in contact_queries[1]
-    assert "ORDER BY Name, Id LIMIT 3" in contact_queries[0]
+    assert "ORDER BY Name, Id LIMIT 3" in contact_queries[1]
     assert first_page["total_size"] == 3
     assert [item["name"] for item in first_page["records"]] == ["Alpha Contact", "O'Reilly Contact"]
     assert first_page["next_records_url"].startswith(routes.CONTACT_SEARCH_CURSOR_PREFIX)
