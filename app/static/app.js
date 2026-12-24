@@ -1033,17 +1033,7 @@ function buildSalesforceFields() {
   return result;
 }
 
-function updateAudienceMetrics() {
-  if (byId("audience-accounts")) byId("audience-accounts").textContent = accountTotal ? accountTotal.toLocaleString() : (loadedAccountRows.length ? loadedAccountRows.length.toLocaleString() : "—");
-  if (byId("audience-contacts")) byId("audience-contacts").textContent = contactTotal ? contactTotal.toLocaleString() : (loadedContacts.length ? loadedContacts.length.toLocaleString() : "—");
-  if (!loadedContacts.length) return;
-  const engaged = loadedContacts.filter((item) => item.engaged).length;
-  if (byId("audience-engaged")) byId("audience-engaged").textContent = engaged.toLocaleString();
-  if (byId("audience-not-engaged")) byId("audience-not-engaged").textContent = (loadedContacts.length - engaged).toLocaleString();
-  if (byId("audience-email-activity")) byId("audience-email-activity").textContent = loadedContacts.filter((item) => item.email_engaged).length.toLocaleString();
-  if (byId("audience-call-activity")) byId("audience-call-activity").textContent = loadedContacts.filter((item) => item.call_engaged).length.toLocaleString();
-  if (byId("audience-other-activity")) byId("audience-other-activity").textContent = loadedContacts.filter((item) => item.task_engaged).length.toLocaleString();
-}
+// Audience summary logic is defined once above; avoid shadowing its full-audience state.
 
 async function createCampaign() {
   const button = byId("create-campaign");
