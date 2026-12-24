@@ -1,7 +1,7 @@
 async function jsonFetch(url, options={}){const response=await fetch(url,{headers:{"Content-Type":"application/json",...(options.headers||{})},...options});const raw=await response.text();let data={};try{data=raw?JSON.parse(raw):{};}catch{data={detail:raw||response.statusText||"The server returned an unreadable response."};}if(!response.ok){const detail=data.detail??data.message??data.error??("Request failed ("+response.status+").");throw new Error(typeof detail==="string"?detail:JSON.stringify(detail));}return data;}
 const byId=id=>document.getElementById(id), selectedAccountIds=new Set(), selectedContactIds=new Set();
 let accountCursor=null,contactCursor=null,accountTotal=0,contactTotal=0,audienceContactTotal=null,activeCampaignId=null,autoSelectedInitialContacts=false,lookbackDays=90,contactAccountsSignature=null,contactSearchCompleted=false;
-let contactAutoSelecting=false,contactSelectionTouched=false,contactAutoSelectionRun=0,loadingMoreContacts=false,checkingEligibilityChannel=null;
+let contactAutoSelecting=false,contactSelectionTouched=false,contactAutoSelectionRun=0,loadingMoreContacts=false,checkingEligibilityChannel=null,contactSearchGeneration=0;
 function setMessage(id,message,error=false){const el=byId(id);if(el){el.textContent=message||"";el.classList.toggle("error",error);}}
 
 const INDUSTRY_GROUPS = ["Consumer/EdTech/Retail", "Industrial & Energy", "BFSI", "HCLS", "Other"];
@@ -253,6 +253,8 @@ function accountSummary() {
   const accountSignature = [...selectedAccountIds].sort().join(",");
   if (contactAccountsSignature !== accountSignature) {
     contactAccountsSignature = accountSignature;
+    contactSearchGeneration += 1;
+    loadingMoreContacts = false;
     contactAutoSelectionRun += 1;
     contactAutoSelecting = false;
     contactSelectionTouched = false;
@@ -857,6 +859,7 @@ async function loadContacts(next = false) {
   const rows = byId("contact-rows");
   if (!stage || !rows) return;
   if (next && (contactAutoSelecting || loadingMoreContacts)) return;
+  const requestGeneration = next ? contactSearchGeneration : ++contactSearchGeneration;
   if (!selectedAccountIds.size) {
     setMessage("contact-load-message", "Select at least one Account before reviewing Contacts.", true);
     return;
@@ -894,6 +897,7 @@ async function loadContacts(next = false) {
   else params.set("account_ids", [...selectedAccountIds].join(","));
   try {
     const data = await jsonFetch("/api/contacts/search?" + params);
+    if (requestGeneration !== contactSearchGeneration) return;
     if (!next) contactTotal = data.total_size || 0;
     const pageContacts = data.records || [];
     const byIdMap = new Map(loadedContacts.map((item) => [item.id, item]));
@@ -918,13 +922,15 @@ async function loadContacts(next = false) {
       void completeAutomaticContactSelection();
     }
   } catch (error) {
-    setMessage("contact-load-message", error.message || "Unable to load Contacts from Salesforce.", true);
+    if (requestGeneration === contactSearchGeneration) {
+      setMessage("contact-load-message", error.message || "Unable to load Contacts from Salesforce.", true);
+    }
   } finally {
-    if (next) {
+    if (next && requestGeneration === contactSearchGeneration) {
       loadingMoreContacts = false;
       updateSelectionCounts();
     }
-    if (!next && nextButton) {
+    if (!next && requestGeneration === contactSearchGeneration && nextButton) {
       nextButton.disabled = selectedAccountIds.size === 0;
       nextButton.innerHTML = "Next: Review contacts <b>→</b>";
     }
@@ -1059,6 +1065,8 @@ document.querySelectorAll("[data-contact-filter]").forEach((button) => button.ad
 byId("check-email-eligibility")?.addEventListener("click", () => checkSelectedEligibility("EMAIL"));
 byId("check-call-eligibility")?.addEventListener("click", () => checkSelectedEligibility("CALL"));
 byId("change-accounts")?.addEventListener("click", () => {
+  contactSearchGeneration += 1;
+  loadingMoreContacts = false;
   contactAutoSelectionRun += 1;
   contactAutoSelecting = false;
   contactSelectionTouched = false;
