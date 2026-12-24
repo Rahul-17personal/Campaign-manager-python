@@ -20,6 +20,10 @@ class FakeSalesforceClient:
 
     async def query_all(self, soql, max_records=5000):
         if "FROM Task" in soql:
+            # Salesforce SOQL supports logical NOT around a LIKE expression,
+            # but does not support the SQL-style NOT LIKE comparison operator.
+            assert "NOT LIKE" not in soql
+            assert "(Subject = null OR NOT (Subject LIKE '[CM-OUTLOOK:%'))" in soql
             return [
                 {"WhoId": "003000000000001", "TaskSubtype": "Email"},
                 {"WhoId": "003000000000003", "TaskSubtype": "Call"},
