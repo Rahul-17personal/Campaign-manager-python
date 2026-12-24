@@ -73,10 +73,6 @@ def start_audience_metrics_job(
     job_id = str(uuid.uuid4())
     db = SessionLocal()
     try:
-        retention_cutoff = _now_utc() - timedelta(days=_JOB_RETENTION_DAYS)
-        db.query(AudienceMetricsJob).filter(
-            AudienceMetricsJob.created_at < retention_cutoff
-        ).delete(synchronize_session=False)
         job = AudienceMetricsJob(
             id=job_id,
             user_id=user_id,
