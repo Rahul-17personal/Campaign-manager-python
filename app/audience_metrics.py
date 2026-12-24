@@ -65,43 +65,61 @@ def start_audience_metrics_job(
     return job_id
 
 
+async def _grouped_task_contacts(
+    client: SalesforceClient,
+    contact_ids: list[str],
+    since: str,
+    subtype_filter: str,
+) -> set[str]:
+    """Return unique Contacts with a matching Task subtype.
+
+    This mirrors the original Next.js implementation: query Email, Call, and
+    other Task subtypes separately, rather than filtering Task.Subject.
+    """
+    if not contact_ids:
+        return set()
+    query = (
+        "SELECT WhoId, COUNT(Id) ActivityCount FROM Task "
+        "WHERE WhoId IN " + soql_in(contact_ids)
+        + " AND CreatedDate >= " + since
+        + " AND " + subtype_filter
+        + " GROUP BY WhoId"
+    )
+    rows = await client.query_all(query, 2000)
+    return {str(row.get("WhoId")) for row in rows if row.get("WhoId")}
+
+
 async def _activity_for_batch(client: SalesforceClient, contact_ids: list[str], since: str) -> dict:
     if not contact_ids:
         return {"email": set(), "calls": set(), "tasks": set()}
-    ids = soql_in(contact_ids)
-    task_query = (
-        "SELECT WhoId, TaskSubtype, COUNT(Id) ActivityCount FROM Task "
-        "WHERE WhoId IN " + ids
-        + " AND CreatedDate >= " + since
-        + " AND (Subject = null OR NOT Subject LIKE '[CM-OUTLOOK:%')"
-        + " GROUP BY WhoId, TaskSubtype"
+
+    # Keep this query strategy aligned with the original Next.js app:
+    #   Email: TaskSubtype = 'Email'
+    #   Call:  TaskSubtype = 'Call'
+    #   Other: null or a subtype other than Email/Call
+    # Enhanced EmailMessage records are counted independently through their
+    # EmailMessageRelation rows, exactly as in src/lib/salesforce/audience-metrics.ts.
+    email_tasks, call_tasks, other_tasks, email_rows = await asyncio.gather(
+        _grouped_task_contacts(client, contact_ids, since, "TaskSubtype = 'Email'"),
+        _grouped_task_contacts(client, contact_ids, since, "TaskSubtype = 'Call'"),
+        _grouped_task_contacts(
+            client,
+            contact_ids,
+            since,
+            "(TaskSubtype = null OR TaskSubtype NOT IN ('Email', 'Call'))",
+        ),
+        client.query_all(
+            "SELECT RelationId, COUNT(Id) RelationCount FROM EmailMessageRelation "
+            "WHERE RelationId IN " + soql_in(contact_ids)
+            + " AND EmailMessageId IN (SELECT Id FROM EmailMessage WHERE CreatedDate >= " + since + ")"
+            + " GROUP BY RelationId",
+            1000,
+        ),
     )
-    email_query = (
-        "SELECT RelationId, COUNT(Id) RelationCount FROM EmailMessageRelation "
-        "WHERE RelationId IN " + ids
-        + " AND EmailMessageId IN (SELECT Id FROM EmailMessage WHERE CreatedDate >= " + since + ")"
-        + " GROUP BY RelationId"
-    )
-    task_rows, email_rows = await asyncio.gather(
-        client.query_all(task_query, 2000),
-        client.query_all(email_query, 1000),
-    )
-    email = set()
-    calls = set()
-    tasks = set()
-    for row in task_rows:
-        contact_id = str(row.get("WhoId") or "")
-        subtype = str(row.get("TaskSubtype") or "").lower()
-        if not contact_id:
-            continue
-        if subtype == "email":
-            email.add(contact_id)
-        elif subtype == "call":
-            calls.add(contact_id)
-        else:
-            tasks.add(contact_id)
+
+    email = set(email_tasks)
     email.update(str(row.get("RelationId")) for row in email_rows if row.get("RelationId"))
-    return {"email": email, "calls": calls, "tasks": tasks}
+    return {"email": email, "calls": set(call_tasks), "tasks": set(other_tasks)}
 
 
 async def _run_job(
