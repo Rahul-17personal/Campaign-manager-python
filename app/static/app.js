@@ -1,6 +1,6 @@
 async function jsonFetch(url, options={}){const response=await fetch(url,{headers:{"Content-Type":"application/json",...(options.headers||{})},...options});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(typeof(data.detail||data.message)==="string"?(data.detail||data.message):JSON.stringify(data.detail||data.message));return data;}
 const byId=id=>document.getElementById(id), selectedAccountIds=new Set(), selectedContactIds=new Set();
-let accountCursor=null,contactCursor=null,accountTotal=0,contactTotal=0,activeCampaignId=null,autoSelectedInitialContacts=false,lookbackDays=90;
+let accountCursor=null,contactCursor=null,accountTotal=0,contactTotal=0,activeCampaignId=null,autoSelectedInitialContacts=false,lookbackDays=90,contactAccountsSignature=null,contactSearchCompleted=false;
 function setMessage(id,message,error=false){const el=byId(id);if(el){el.textContent=message||"";el.classList.toggle("error",error);}}
 
 const INDUSTRY_GROUPS = ["Consumer/EdTech/Retail", "Industrial & Energy", "BFSI", "HCLS", "Other"];
@@ -249,12 +249,38 @@ function accountFilters() {
 }
 
 function accountSummary() {
+  const accountSignature = [...selectedAccountIds].sort().join(",");
+  if (contactAccountsSignature !== accountSignature) {
+    contactAccountsSignature = accountSignature;
+    loadedContacts = [];
+    selectedContactIds.clear();
+    contactCursor = null;
+    contactTotal = 0;
+    autoSelectedInitialContacts = false;
+    contactSearchCompleted = false;
+    eligibilityResults = {EMAIL: null, CALL: null};
+    const contactRows = byId("contact-rows");
+    if (contactRows) {
+      const row = document.createElement("tr");
+      const cell = document.createElement("td");
+      cell.colSpan = 7;
+      cell.className = "empty";
+      cell.textContent = selectedAccountIds.size
+        ? "Choose Next: Review contacts to load contacts for the selected Accounts."
+        : "Select an Account to reveal the contact review stage.";
+      row.appendChild(cell);
+      contactRows.replaceChildren(row);
+    }
+    updateSelectionCounts();
+  }
   if (byId("account-summary")) byId("account-summary").textContent =
     accountTotal.toLocaleString() + " matching account(s) · " + selectedAccountIds.size + " selected";
   if (byId("selected-account-count")) byId("selected-account-count").textContent = String(selectedAccountIds.size);
   if (byId("load-contacts")) byId("load-contacts").disabled = selectedAccountIds.size === 0;
   if (byId("account-selection-note")) byId("account-selection-note").textContent =
     selectedAccountIds.size + " account(s) selected. Selection is retained when you refine the table filters.";
+  if (byId("contact-stage")) byId("contact-stage").hidden = selectedAccountIds.size === 0;
+  if (byId("step-contacts")) byId("step-contacts").classList.toggle("active", selectedAccountIds.size > 0);
 }
 
 function numericRangePass(value, minText, maxText) {
@@ -483,6 +509,11 @@ async function loadAccounts(next = false) {
   if (!next) {
     rows.replaceChildren();
     selectedAccountIds.clear();
+    contactAccountsSignature = null;
+    contactSearchCompleted = false;
+    if (byId("contact-stage")) byId("contact-stage").hidden = true;
+    if (byId("audience-metrics")) byId("audience-metrics").hidden = true;
+    if (byId("account-selection-panel")) byId("account-selection-panel").hidden = true;
     accountCursor = null;
     accountTotal = 0;
     loadedAccountRows = [];
@@ -503,6 +534,8 @@ async function loadAccounts(next = false) {
     const params = new URLSearchParams(values);
     const data = await jsonFetch("/api/accounts/overview?" + params.toString());
     if (!next) {
+      if (byId("audience-metrics")) byId("audience-metrics").hidden = false;
+      if (byId("account-selection-panel")) byId("account-selection-panel").hidden = false;
       accountTotal = data.total_size || 0;
       accountMetricsJobId = data.metrics_job_id || null;
       accountMetricsStatus = data.metrics_status || "running";
@@ -639,11 +672,15 @@ function updateAudienceMetrics() {
 function updateSelectionCounts() {
   const count = selectedContactIds.size;
   const total = contactTotal || loadedContacts.length;
-  if (byId("contact-count")) byId("contact-count").textContent = total.toLocaleString() + " contacts";
+  if (byId("contact-count")) byId("contact-count").textContent =
+    contactSearchCompleted ? total.toLocaleString() + " contacts" : (selectedAccountIds.size ? "Ready to load" : "0 contacts");
   if (byId("selected-count")) byId("selected-count").textContent = count + " selected";
   if (byId("contact-selection-summary")) byId("contact-selection-summary").textContent = count + " contacts selected · Maximum 50 per campaign";
   if (byId("batch-count")) byId("batch-count").textContent = count + " / 50";
-  if (byId("contact-results-summary")) byId("contact-results-summary").textContent = loadedContacts.length.toLocaleString() + " loaded of " + total.toLocaleString() + " matching contacts";
+  if (byId("contact-results-summary")) byId("contact-results-summary").textContent =
+    contactSearchCompleted
+      ? loadedContacts.length.toLocaleString() + " loaded of " + total.toLocaleString() + " matching contacts"
+      : (selectedAccountIds.size ? "Choose Next: Review contacts to load the selected Accounts." : "Select an Account to load matching contacts.");
   if (byId("contact-activity-window")) byId("contact-activity-window").textContent = (Number(byId("lookback-days")?.value || 90)) + " days";
   if (byId("eligibility-lookback")) byId("eligibility-lookback").textContent = String(Number(byId("lookback-days")?.value || 90));
   if (byId("create-campaign")) { const fields = campaignMetadata?.fields || {}; const metaReady = Boolean(campaignMetadata?.object_createable) && (!fields.Type?.available || Boolean(byId("sf-campaign-type")?.value)) && (!fields.Status?.available || Boolean(byId("sf-campaign-status")?.value)); byId("create-campaign").disabled = count === 0 || count > 50 || !byId("campaign-name")?.value.trim() || !metaReady; }
@@ -766,6 +803,7 @@ async function loadContacts(next = false) {
     contactCursor = null;
     contactTotal = 0;
     autoSelectedInitialContacts = false;
+    contactSearchCompleted = false;
     eligibilityResults = {EMAIL: null, CALL: null};
     stage.hidden = false;
     setContactFilter("all");
@@ -792,6 +830,7 @@ async function loadContacts(next = false) {
       autoSelectedInitialContacts = true;
     }
     contactCursor = data.next_records_url || null;
+    contactSearchCompleted = true;
     if (byId("load-more-contacts")) byId("load-more-contacts").hidden = !contactCursor;
     renderContactRows();
     updateSelectionCounts();
