@@ -1,6 +1,6 @@
 async function jsonFetch(url, options={}){const response=await fetch(url,{headers:{"Content-Type":"application/json",...(options.headers||{})},...options});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(typeof(data.detail||data.message)==="string"?(data.detail||data.message):JSON.stringify(data.detail||data.message));return data;}
 const byId=id=>document.getElementById(id), selectedAccountIds=new Set(), selectedContactIds=new Set();
-let accountCursor=null,contactCursor=null,accountTotal=0,contactTotal=0,activeCampaignId=null,autoSelectedInitialContacts=false,lookbackDays=90,contactAccountsSignature=null,contactSearchCompleted=false;
+let accountCursor=null,contactCursor=null,accountTotal=0,contactTotal=0,audienceContactTotal=null,activeCampaignId=null,autoSelectedInitialContacts=false,lookbackDays=90,contactAccountsSignature=null,contactSearchCompleted=false;
 function setMessage(id,message,error=false){const el=byId(id);if(el){el.textContent=message||"";el.classList.toggle("error",error);}}
 
 const INDUSTRY_GROUPS = ["Consumer/EdTech/Retail", "Industrial & Energy", "BFSI", "HCLS", "Other"];
@@ -492,12 +492,19 @@ async function pollAccountMetrics(jobId, generation) {
     }
     if (result.status === "failed") {
       updateAccountRangeControls(false);
+      setAudienceMetricsUnavailable();
       if (byId("account-metrics-status")) byId("account-metrics-status").textContent = "Engagement calculation failed: " + (result.error || "Unknown Salesforce error");
       return;
     }
     setTimeout(() => pollAccountMetrics(jobId, generation), 1600);
   } catch (error) {
     if (generation !== metricsPollGeneration) return;
+    if (/not found or has expired/i.test(error.message)) {
+      setAudienceMetricsUnavailable();
+      if (byId("account-metrics-status")) byId("account-metrics-status").textContent =
+        "Engagement calculation is no longer available. Run Find accounts again to restart it.";
+      return;
+    }
     if (byId("account-metrics-status")) byId("account-metrics-status").textContent = "Could not refresh engagement progress: " + error.message;
     setTimeout(() => pollAccountMetrics(jobId, generation), 3000);
   }
@@ -516,6 +523,7 @@ async function loadAccounts(next = false) {
     if (byId("account-selection-panel")) byId("account-selection-panel").hidden = true;
     accountCursor = null;
     accountTotal = 0;
+    audienceContactTotal = null;
     loadedAccountRows = [];
     accountMetricsJobId = null;
     accountMetricsStatus = "idle";
@@ -537,10 +545,18 @@ async function loadAccounts(next = false) {
       if (byId("audience-metrics")) byId("audience-metrics").hidden = false;
       if (byId("account-selection-panel")) byId("account-selection-panel").hidden = false;
       accountTotal = data.total_size || 0;
+      audienceContactTotal = Number(data.metrics_total ?? 0);
       accountMetricsJobId = data.metrics_job_id || null;
       accountMetricsStatus = data.metrics_status || "running";
       if (byId("audience-accounts")) byId("audience-accounts").textContent = accountTotal.toLocaleString();
-      if (accountMetricsJobId) {
+      if (data.metrics_status === "failed") {
+        setAudienceMetricsUnavailable();
+        if (byId("account-metrics-status")) byId("account-metrics-status").textContent =
+          "Engagement calculation failed: " + (data.metrics_error || "Unknown Salesforce error");
+      } else if (data.metrics_status !== "completed") {
+        setAudienceMetricsPending(audienceContactTotal);
+      }
+      if (accountMetricsJobId && data.metrics_status !== "completed" && data.metrics_status !== "failed") {
         metricsPollGeneration += 1;
         pollAccountMetrics(accountMetricsJobId, metricsPollGeneration);
       }
@@ -653,13 +669,32 @@ function contactIsCallEligible(contact) {
     && !contact.engaged;
 }
 
+function setAudienceMetricsPending(totalContacts) {
+  if (totalContacts !== null && totalContacts !== undefined && Number.isFinite(Number(totalContacts))) {
+    audienceContactTotal = Number(totalContacts);
+  }
+  if (byId("audience-contacts") && audienceContactTotal !== null) {
+    byId("audience-contacts").textContent = audienceContactTotal.toLocaleString();
+  }
+  ["audience-engaged","audience-not-engaged","audience-email-activity","audience-call-activity","audience-other-activity"]
+    .forEach(id => { if (byId(id)) byId(id).textContent = "Calculating…"; });
+}
+
+function setAudienceMetricsUnavailable() {
+  ["audience-engaged","audience-not-engaged","audience-email-activity","audience-call-activity","audience-other-activity"]
+    .forEach(id => { if (byId(id)) byId(id).textContent = "Unavailable"; });
+}
+
 function updateAudienceMetrics() {
   if (byId("audience-accounts")) byId("audience-accounts").textContent = accountTotal ? accountTotal.toLocaleString() : (loadedAccountRows.length ? loadedAccountRows.length.toLocaleString() : "—");
   if (accountMetricsSummary) {
     updateAudienceMetricsFromSummary(accountMetricsSummary);
     return;
   }
-  if (byId("audience-contacts")) byId("audience-contacts").textContent = contactTotal ? contactTotal.toLocaleString() : (loadedContacts.length ? loadedContacts.length.toLocaleString() : "—");
+  if (byId("audience-contacts")) {
+    const total = audienceContactTotal !== null ? audienceContactTotal : (contactTotal || loadedContacts.length);
+    byId("audience-contacts").textContent = audienceContactTotal !== null || total ? Number(total).toLocaleString() : "—";
+  }
   if (!loadedContacts.length) return;
   const engaged = loadedContacts.filter((item) => item.engaged).length;
   if (byId("audience-engaged")) byId("audience-engaged").textContent = engaged.toLocaleString();
