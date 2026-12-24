@@ -14,6 +14,7 @@ CONTACTS = [
         "Name": "Alpha Contact",
         "FirstName": "Alpha",
         "LastName": "Contact",
+        "Title": "Operations Director",
         "Email": "alpha@example.com",
         "Phone": "111",
         "MobilePhone": "111",
@@ -27,6 +28,7 @@ CONTACTS = [
         "Name": "O'Reilly Contact",
         "FirstName": "O'Reilly",
         "LastName": "Contact",
+        "Title": "Sales Manager",
         "Email": "oreilly@example.com",
         "Phone": "222",
         "MobilePhone": "222",
@@ -40,6 +42,7 @@ CONTACTS = [
         "Name": "Zulu Contact",
         "FirstName": "Zulu",
         "LastName": "Contact",
+        "Title": "IT Director",
         "Email": "zulu@example.com",
         "Phone": "333",
         "MobilePhone": "333",
@@ -57,7 +60,7 @@ class FakeSalesforceClient:
     async def describe(self, object_name):
         if object_name == "Contact":
             names = [
-                "Name", "AccountId", "FirstName", "LastName", "Email", "Phone",
+                "Name", "AccountId", "FirstName", "LastName", "Title", "Email", "Phone",
                 "MobilePhone", "HasOptedOutOfEmail", "DoNotCall",
             ]
         else:
@@ -118,6 +121,7 @@ def test_selected_account_contact_search_works_and_paginates(monkeypatch):
     assert "ORDER BY Name, Id LIMIT 3" in contact_queries[1]
     assert first_page["total_size"] == 3
     assert [item["name"] for item in first_page["records"]] == ["Alpha Contact", "O'Reilly Contact"]
+    assert [item["title"] for item in first_page["records"]] == ["Operations Director", "Sales Manager"]
     assert first_page["next_records_url"].startswith(routes.CONTACT_SEARCH_CURSOR_PREFIX)
     assert second_page["total_size"] == 3
     assert [item["name"] for item in second_page["records"]] == ["Zulu Contact"]
