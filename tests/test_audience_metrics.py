@@ -37,18 +37,46 @@ class FakeSalesforceClient:
         raise AssertionError("Unexpected SOQL: " + soql)
 
 
+class FakeUser:
+    id = 77
+    instance_url = "https://example.my.salesforce.com"
+    access_token_enc = "encrypted-token"
+
+
+class FakeStore:
+    jobs = {}
+
+
 class FakeQuery:
+    def __init__(self, model):
+        self.model = model
+        self.filters = {}
+
     def filter_by(self, **kwargs):
-        assert kwargs == {"id": 77}
+        self.filters = kwargs
         return self
 
     def one_or_none(self):
-        return object()
+        if self.model.__name__ == "User":
+            return FakeUser() if self.filters.get("id") == 77 else None
+        job = FakeStore.jobs.get(self.filters.get("id"))
+        if job is None or job.user_id != self.filters.get("user_id"):
+            return None
+        return job
 
 
 class FakeDatabaseSession:
     def query(self, model):
-        return FakeQuery()
+        return FakeQuery(model)
+
+    def add(self, item):
+        FakeStore.jobs[item.id] = item
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        pass
 
     def close(self):
         pass
@@ -58,6 +86,7 @@ def test_account_metrics_are_calculated_per_account_and_scoped_to_user(monkeypat
     client = FakeSalesforceClient()
     monkeypatch.setattr(audience_metrics, "SessionLocal", FakeDatabaseSession)
     monkeypatch.setattr(audience_metrics, "SalesforceClient", lambda user, db: client)
+    FakeStore.jobs.clear()
 
     async def scenario():
         job_id = audience_metrics.start_audience_metrics_job(
