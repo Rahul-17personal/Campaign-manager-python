@@ -30,6 +30,7 @@
       <a class="app-nav-link {% if request.url.path.startswith('/campaigns') or request.url.path == '/email-campaigns' %}active{% endif %}" href="/campaigns"><span class="nav-symbol">✉</span>Email campaigns</a>
       <a class="app-nav-link {% if request.url.path.startswith('/calling-campaigns') %}active{% endif %}" href="/calling-campaigns"><span class="nav-symbol">☎</span>Calling campaigns</a>
       <a class="app-nav-link {% if request.url.path == '/reports' %}active{% endif %}" href="/reports"><span class="nav-symbol">▥</span>Reports</a>
+      <a class="app-nav-link {% if request.url.path == '/about' %}active{% endif %}" href="/about"><span class="nav-symbol">ⓘ</span>About application</a>
     </nav>
     <div class="app-user-area">
       <span class="app-user-avatar">{{ (user.display_name or user.username or "S")[0]|upper }}</span>
