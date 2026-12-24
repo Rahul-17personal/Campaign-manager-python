@@ -26,7 +26,6 @@ async function loadCampaign(){
     el("edit-name").value=c.name;
     el("edit-channel").value=c.channel;
     el("edit-lookback").value=c.lookback_days;
-    el("edit-filters").value=JSON.stringify(c.filters||{},null,2);
     setVisible("restore-campaign",c.status==="ARCHIVED");
     setVisible("archive-campaign",c.status!=="ARCHIVED");
     setVisible("manual-email-panel",c.channel==="EMAIL");
@@ -64,9 +63,8 @@ function renderContacts(contacts){
 el("save-campaign")?.addEventListener("click",async()=>{
   const button=el("save-campaign");button.disabled=true;
   try{
-    let filters;try{filters=JSON.parse(el("edit-filters").value||"{}");}catch{throw new Error("Filter JSON is invalid.");}
     const result=await api("/api/campaigns/"+encodeURIComponent(id),{method:"PATCH",body:JSON.stringify({
-      name:el("edit-name").value.trim(),lookback_days:Number(el("edit-lookback").value),filters
+      name:el("edit-name").value.trim(),lookback_days:Number(el("edit-lookback").value)
     })});
     message("edit-message","Saved "+result.name+".");
     await loadCampaign();
