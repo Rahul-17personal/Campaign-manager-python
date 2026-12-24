@@ -103,3 +103,21 @@ def test_dashboard_uses_single_full_audience_metrics_updater():
     source = Path("app/static/app.js").read_text(encoding="utf-8")
     assert source.count("function updateAudienceMetrics()") == 1
     assert "audienceContactTotal !== null" in source
+
+
+def test_contact_step_stays_hidden_until_next_successfully_loads_contacts():
+    from pathlib import Path
+
+    source = Path("app/static/app.js").read_text(encoding="utf-8")
+    account_summary = source.split("function accountSummary()", 1)[1].split(
+        "function numericRangePass", 1
+    )[0]
+    assert 'byId("contact-stage").hidden = true' in account_summary
+    assert 'byId("contact-stage").hidden = selectedAccountIds.size === 0' not in account_summary
+
+    load_contacts = source.split("async function loadContacts(next = false)", 1)[1].split(
+        "async function checkSelectedEligibility", 1
+    )[0]
+    assert load_contacts.index('const data = await jsonFetch("/api/contacts/search?" + params)') < load_contacts.index(
+        "stage.hidden = false"
+    )
