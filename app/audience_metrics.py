@@ -73,7 +73,7 @@ async def _activity_for_batch(client: SalesforceClient, contact_ids: list[str], 
         "SELECT WhoId, TaskSubtype, COUNT(Id) ActivityCount FROM Task "
         "WHERE WhoId IN " + ids
         + " AND CreatedDate >= " + since
-        + " AND (Subject = null OR NOT (Subject LIKE '[CM-OUTLOOK:%'))"
+        + " AND (Subject = null OR NOT Subject LIKE '[CM-OUTLOOK:%')"
         + " GROUP BY WhoId, TaskSubtype"
     )
     email_query = (
