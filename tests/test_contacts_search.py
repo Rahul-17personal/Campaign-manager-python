@@ -69,7 +69,7 @@ class FakeSalesforceClient:
 
     async def query(self, soql):
         self.queries.append(soql)
-        if "FROM Account" in soql:
+        if soql.startswith("SELECT Id FROM Account WHERE Id IN"):
             return {"records": [{"Id": ACCOUNT_ID}], "totalSize": 1}
         if "SELECT COUNT(Id) totalContacts" in soql:
             return {"records": [{"totalContacts": len(CONTACTS)}], "totalSize": 1}
