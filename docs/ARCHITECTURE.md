@@ -95,7 +95,7 @@ Account results are paged in 100-row keyset batches ordered by Account Name and 
 
 Run three separate components:
 
-1. **Web service:** `uvicorn app.main:app` as a single web process for the current in-memory audience metrics jobs. Before scaling to multiple web workers/replicas, move metrics job state to a shared store and configure a shared session strategy.
+1. **Web service:** `uvicorn app.main:app`. Audience-metrics job state is shared through the application database, so polling is compatible with multiple web workers. Configure a shared session strategy and shared database when running multiple replicas.
 2. **Cadence worker:** `python -m app.worker` as a managed long-running process. It can be restarted safely; lease recovery turns abandoned SENDING results into UNKNOWN and pauses the schedule.
 3. **Database:** SQLite for local single-machine development; managed PostgreSQL for production.
 
