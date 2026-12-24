@@ -660,3 +660,16 @@ body.modal-open{overflow:hidden}
  .selection-footer-actions{width:100%;justify-content:flex-start}
  .contact-load-message{text-align:left;max-width:100%;flex-basis:100%}
 }
+
+
+/* Campaign detail read-only information */
+.campaign-details-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.campaign-detail-card{border:1px solid #edf0f5;border-radius:11px;padding:16px;background:#fcfdff;min-width:0}
+.campaign-detail-card h3,.campaign-account-details h3{font-size:12px;font-weight:750;color:#35435b;margin:0 0 12px}
+.campaign-detail-list{margin:0}
+.campaign-detail-row{display:grid;grid-template-columns:minmax(130px,.8fr) minmax(0,1.2fr);gap:12px;padding:9px 0;border-bottom:1px solid #eef1f5}
+.campaign-detail-row:last-child{border-bottom:0}
+.campaign-detail-row dt{font-size:11px;color:#8490a2}
+.campaign-detail-row dd{margin:0;font-size:11px;font-weight:650;color:#34425a;overflow-wrap:anywhere}
+.campaign-account-details{margin-top:18px}
+@media(max-width:900px){.campaign-details-grid{grid-template-columns:1fr}}
