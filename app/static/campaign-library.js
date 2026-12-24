@@ -284,6 +284,82 @@
     ].join("\n");
   }
 
+  function sanitizeComposerHtml(source) {
+    const parsed = new DOMParser().parseFromString("<!doctype html><body>" + String(source || "") + "</body>", "text/html");
+    const allowedTags = new Set(["p", "br", "strong", "b", "em", "i", "u", "ul", "ol", "li", "h1", "h2", "h3", "blockquote", "div", "span", "a", "img"]);
+    const discardedTags = new Set(["script", "style", "iframe", "object", "embed", "svg", "math"]);
+    const allowedProtocols = new Set(["http:", "https:", "mailto:", "cid:"]);
+
+    function cleanChildren(parent) {
+      [...parent.childNodes].forEach((node) => {
+        if (node.nodeType === Node.TEXT_NODE) return;
+        if (node.nodeType !== Node.ELEMENT_NODE) {
+          node.remove();
+          return;
+        }
+
+        const tag = node.tagName.toLowerCase();
+        if (discardedTags.has(tag)) {
+          node.remove();
+          return;
+        }
+        cleanChildren(node);
+        if (!allowedTags.has(tag)) {
+          const fragment = document.createDocumentFragment();
+          while (node.firstChild) fragment.appendChild(node.firstChild);
+          node.replaceWith(fragment);
+          return;
+        }
+
+        [...node.attributes].forEach((attribute) => {
+          const name = attribute.name.toLowerCase();
+          const allowed = tag === "a"
+            ? ["href", "target", "rel"].includes(name)
+            : tag === "img" ? ["src", "alt"].includes(name) : false;
+          if (!allowed) {
+            node.removeAttribute(attribute.name);
+            return;
+          }
+          if (name === "href" || name === "src") {
+            const value = attribute.value.trim();
+            let protocol = "";
+            try { protocol = new URL(value, window.location.href).protocol; } catch { /* invalid URL */ }
+            const relative = value.startsWith("/") || value.startsWith("#");
+            if (!relative && !allowedProtocols.has(protocol)) node.removeAttribute(attribute.name);
+          }
+          if (name === "target" && !["_blank", "_self"].includes(attribute.value.toLowerCase())) {
+            node.removeAttribute(attribute.name);
+          }
+        });
+        if (tag === "a" && node.getAttribute("target") === "_blank") {
+          node.setAttribute("rel", "noopener noreferrer");
+        }
+      });
+    }
+
+    cleanChildren(parsed.body);
+    return parsed.body.innerHTML;
+  }
+
+  function setComposerHtml(value) {
+    const clean = sanitizeComposerHtml(value);
+    $("composer-html").value = clean;
+    const editor = $("composer-editor");
+    if (editor) editor.innerHTML = clean;
+  }
+
+  function getComposerHtml() {
+    const editor = $("composer-editor");
+    const clean = sanitizeComposerHtml(editor ? editor.innerHTML : $("composer-html").value);
+    $("composer-html").value = clean;
+    return clean;
+  }
+
+  function syncComposerHtml() {
+    const editor = $("composer-editor");
+    if (editor) $("composer-html").value = editor.innerHTML;
+  }
+
   function setComposerTab(tab) {
     activeTab = tab;
     document.querySelectorAll("[data-compose-tab]").forEach((button) => button.classList.toggle("active", button.dataset.composeTab === tab));
@@ -329,7 +405,7 @@
     const first = contact.first_name || (contact.name || "").split(" ")[0] || "there";
     $("preview-to").textContent = (contact.name || "Contact") + " <" + (contact.email || "") + ">";
     $("preview-subject").textContent = mergeTemplate($("composer-subject").value, contact);
-    const body = mergeTemplate($("composer-html").value, contact);
+    const body = mergeTemplate(getComposerHtml(), contact);
     $("composer-preview-frame").srcdoc = "<!doctype html><html><head><meta charset='utf-8'><style>body{font:14px/1.65 Arial,sans-serif;color:#25243a;padding:24px}img{max-width:100%}</style></head><body>" + body + "</body></html>";
   }
 
@@ -364,7 +440,7 @@
     document.body.classList.add("modal-open");
     $("composer-title").textContent = "Loading campaign…";
     $("composer-notice").hidden = true;
-    $("composer-html").value = defaultEmailHtml();
+    setComposerHtml(defaultEmailHtml());
     $("composer-subject").value = "An idea for {{accountName}}";
     $("composer-prompt").value = "";
     $("composer-cc").value = "";
@@ -409,7 +485,7 @@
         body: JSON.stringify({prompt: $("composer-prompt").value})
       });
       $("composer-subject").value = result.subject || $("composer-subject").value;
-      $("composer-html").value = result.html || $("composer-html").value;
+      setComposerHtml(result.html || getComposerHtml());
       $("draft-help").textContent = result.source === "claude"
         ? "Draft generated with Claude using saved Salesforce Account industry context."
         : "Industry-aware starter draft loaded. Add ANTHROPIC_API_KEY to enable prompt-based Claude drafting.";
@@ -450,7 +526,7 @@
         method: "POST",
         body: JSON.stringify({
           subject: $("composer-subject").value,
-          html: $("composer-html").value,
+          html: getComposerHtml(),
           cc: split($("composer-cc").value),
           bcc: split($("composer-bcc").value),
           attachments: encoded
@@ -594,7 +670,7 @@
   $("composer-send")?.addEventListener("click", sendEmails);
   $("composer-preview-contact")?.addEventListener("change", renderPreview);
   $("composer-subject")?.addEventListener("input", () => { if (activeTab === "preview") renderPreview(); });
-  $("composer-html")?.addEventListener("input", () => { if (activeTab === "preview") renderPreview(); });
+  $("composer-editor")?.addEventListener("input", () => { syncComposerHtml(); if (activeTab === "preview") renderPreview(); });
   $("composer-open-cadence")?.addEventListener("click", () => { $("composer-cadence-panel").hidden = !$("composer-cadence-panel").hidden; });
   $("composer-save-cadence")?.addEventListener("click", saveCadence);
   $("composer-attachments")?.addEventListener("change", () => {
@@ -604,19 +680,43 @@
       : "No attachments selected · 8 files / 2.8 MB combined";
   });
   document.querySelectorAll("[data-compose-tab]").forEach((button) => button.addEventListener("click", () => setComposerTab(button.dataset.composeTab)));
-  document.querySelectorAll("[data-wrap-tag]").forEach((button) => button.addEventListener("click", () => {
-    const area = $("composer-html");
-    const tag = button.dataset.wrapTag;
-    const start = area.selectionStart, end = area.selectionEnd;
-    const selected = area.value.slice(start, end) || "text";
-    area.setRangeText("<" + tag + ">" + selected + "</" + tag + ">", start, end, "select");
-    area.focus();
+  const emailToolbar = document.querySelector(".email-editor-toolbar");
+  emailToolbar?.querySelectorAll("button").forEach((button) => {
+    button.addEventListener("mousedown", (event) => event.preventDefault());
+  });
+  document.querySelectorAll("[data-editor-command]").forEach((button) => button.addEventListener("click", () => {
+    const editor = $("composer-editor");
+    editor?.focus();
+    if (!editor) return;
+    document.execCommand(button.dataset.editorCommand, false, null);
+    syncComposerHtml();
+    if (activeTab === "preview") renderPreview();
   }));
-  document.querySelectorAll("[data-insert-html]").forEach((button) => button.addEventListener("click", () => {
-    const area = $("composer-html");
-    area.setRangeText(button.dataset.insertHtml, area.selectionStart, area.selectionEnd, "end");
-    area.focus();
-  }));
+  $("composer-insert-link")?.addEventListener("click", () => {
+    const editor = $("composer-editor");
+    if (!editor) return;
+    const url = window.prompt("Enter the link URL (https:// or mailto:)");
+    if (!url) return;
+    let parsed;
+    try { parsed = new URL(url.trim()); } catch { showComposerNotice("Enter a complete valid link URL.", true); return; }
+    if (!["http:", "https:", "mailto:"].includes(parsed.protocol)) {
+      showComposerNotice("Only web links and mailto links are allowed.", true);
+      return;
+    }
+    editor.focus();
+    document.execCommand("createLink", false, parsed.href);
+    const selection = window.getSelection();
+    const anchorNode = selection?.anchorNode;
+    const anchor = anchorNode?.nodeType === Node.ELEMENT_NODE
+      ? anchorNode.closest("a")
+      : anchorNode?.parentElement?.closest("a");
+    if (anchor) {
+      anchor.setAttribute("target", "_blank");
+      anchor.setAttribute("rel", "noopener noreferrer");
+    }
+    syncComposerHtml();
+    if (activeTab === "preview") renderPreview();
+  });
   $("calling-queue-close")?.addEventListener("click", () => { queueOverlay.hidden = true; document.body.classList.remove("modal-open"); });
   $("queue-close-bottom")?.addEventListener("click", () => { queueOverlay.hidden = true; document.body.classList.remove("modal-open"); });
   queueOverlay?.addEventListener("mousedown", (event) => { if (event.target === queueOverlay) { queueOverlay.hidden = true; document.body.classList.remove("modal-open"); } });
