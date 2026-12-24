@@ -29,7 +29,7 @@ All work in this pass is in `Rahul-17personal/Campaign-manager-python`, branch `
 
 The Python discovery page now uses searchable checkbox multi-selects for Country, Industry Groups and Individual Industries. Country selection refreshes the dependent State, Time Zone and Account HQ Region choices. The Account table includes account search, those dependent filters, Min/Max ranges for total/engaged/non-engaged contacts, engagement-based sorting, 100-row keyset pagination and retained Account selections while the local table filters change.
 
-Per-Account engagement metrics are calculated asynchronously across the entire matching Contact audience in 500-contact batches. The range controls remain disabled until the calculation is complete. The metrics progress registry is process-local with a 30-minute TTL; use one web process for local development and move progress state to Redis or a database-backed job table before scaling to multiple web workers/replicas.
+Per-Account engagement metrics are calculated asynchronously across the entire matching Contact audience in 500-contact batches. Job status, progress and results are stored in the `audience_metrics_jobs` database table so polling works across web workers. A job with no progress heartbeat for 15 minutes is marked failed and can be restarted with a fresh account search. The range controls remain disabled until the calculation is complete.
 
 ## External integration gates
 
