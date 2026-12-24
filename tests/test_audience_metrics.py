@@ -90,3 +90,12 @@ def test_account_metrics_are_calculated_per_account_and_scoped_to_user(monkeypat
         "not_engaged_contacts": 1,
     }
     assert other_user_snapshot is None
+
+
+
+def test_dashboard_uses_single_full_audience_metrics_updater():
+    from pathlib import Path
+
+    source = Path("app/static/app.js").read_text(encoding="utf-8")
+    assert source.count("function updateAudienceMetrics()") == 1
+    assert "audienceContactTotal !== null" in source
