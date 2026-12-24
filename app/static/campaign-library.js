@@ -452,7 +452,7 @@
       activeCampaign = await api("/api/campaigns/" + encodeURIComponent(campaignId));
       $("composer-title").textContent = activeCampaign.campaign.name;
       $("composer-subtitle").textContent = "One individual message per contact · " + activeCampaign.contacts.length + " saved recipients · Maximum 50 per batch";
-      $("composer-html").value = defaultEmailHtml();
+      setComposerHtml(defaultEmailHtml());
       renderRecipients();
       await checkSender();
     } catch (error) {
@@ -555,7 +555,7 @@
       start_date: $("cadence-start-date").value,
       max_runs: Number($("cadence-max-runs").value || 3),
       subject: $("composer-subject").value,
-      html: $("composer-html").value,
+      html: getComposerHtml(),
       cc: $("composer-cc").value.split(",").map((x) => x.trim()).filter(Boolean),
       bcc: $("composer-bcc").value.split(",").map((x) => x.trim()).filter(Boolean),
       attachments: []
