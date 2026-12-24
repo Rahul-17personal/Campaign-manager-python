@@ -122,7 +122,14 @@
       <tbody id="account-rows"><tr><td colspan="9" class="empty">Run Find accounts above to load your Salesforce audience.</td></tr></tbody>
     </table>
   </div>
-  <footer class="selection-footer"><span id="account-selection-note">Select the Accounts you want to include.</span><div><button class="soft-button" id="load-more-accounts" type="button" hidden>Load more accounts</button><button class="primary-action" id="load-contacts" type="button" disabled>Next: Review contacts <b>→</b></button></div></footer>
+  <footer class="selection-footer">
+    <span id="account-selection-note">Select the Accounts you want to include.</span>
+    <div class="selection-footer-actions">
+      <span id="contact-load-message" class="contact-load-message" role="status"></span>
+      <button class="soft-button" id="load-more-accounts" type="button" hidden>Load more accounts</button>
+      <button class="primary-action" id="load-contacts" type="button" disabled>Next: Review contacts <b>→</b></button>
+    </div>
+  </footer>
 </section>
 
 <section class="panel contact-stage-panel" id="contact-stage" hidden>
