@@ -836,9 +836,10 @@ async function loadContacts(next = false) {
   const rows = byId("contact-rows");
   if (!stage || !rows) return;
   if (!selectedAccountIds.size) {
-    setMessage("discovery-message", "Select at least one Account before reviewing Contacts.", true);
+    setMessage("contact-load-message", "Select at least one Account before reviewing Contacts.", true);
     return;
   }
+  setMessage("contact-load-message", "");
   const nextButton = byId("load-contacts");
   if (!next && nextButton) {
     nextButton.disabled = true;
@@ -884,7 +885,7 @@ async function loadContacts(next = false) {
     setMessage("discovery-message", "");
     if (!next) stage.scrollIntoView({behavior: "smooth", block: "start"});
   } catch (error) {
-    setMessage("discovery-message", error.message, true);
+    setMessage("contact-load-message", error.message || "Unable to load Contacts from Salesforce.", true);
   } finally {
     if (!next && nextButton) {
       nextButton.disabled = selectedAccountIds.size === 0;
