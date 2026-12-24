@@ -202,7 +202,7 @@ function renderActivities(items){
   if(!(items||[]).length)body.innerHTML='<tr><td colspan="7" class="empty">No provider activity yet.</td></tr>';
 }
 function humanLabel(value){
-  return String(value||"").replace(/([a-z0-9])([A-Z])/g,"$1 $2").replace(/[_-]+/g," ").replace(/\\s+/g," ").trim().replace(/\\b\\w/g,letter=>letter.toUpperCase());
+  return String(value||"").replace(/([a-z0-9])([A-Z])/g,"$1 $2").replace(/[_-]+/g," ").replace(/\s+/g," ").trim().replace(/\b\w/g,letter=>letter.toUpperCase());
 }
 function readableValue(value){
   if(value===null||value===undefined||value==="")return "";
