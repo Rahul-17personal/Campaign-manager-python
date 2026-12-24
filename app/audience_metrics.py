@@ -1,42 +1,66 @@
-"""Asynchronous audience metrics for account discovery.
+"""Durable asynchronous audience metrics for Account discovery.
 
-Metrics are scoped to the Salesforce user's current account search and are
-calculated in batches so the discovery request does not block on the entire
-Contact population.
+Job state is stored in the application database so polling works across
+Uvicorn workers and process restarts do not make a job ID disappear.
+The async task itself runs in the web process that accepted the search.
 """
 import asyncio
-import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
 from app.db import SessionLocal
-from app.models import User
+from app.models import AudienceMetricsJob, User
 from app.salesforce import SalesforceClient, soql_in
 
-_JOBS: dict[str, dict] = {}
 _TASKS: dict[str, asyncio.Task] = {}
-_JOB_TTL_SECONDS = 30 * 60
 _BATCH_SIZE = 500
+_JOB_RETENTION_DAYS = 2
+_JOB_STALE_MINUTES = 15
 
 
-def _cleanup() -> None:
-    now = time.time()
-    expired = [
-        job_id for job_id, job in _JOBS.items()
-        if now - job["created_at"] > _JOB_TTL_SECONDS
-    ]
-    for job_id in expired:
-        _JOBS.pop(job_id, None)
-        _TASKS.pop(job_id, None)
+def _now_utc() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _as_utc(value: datetime) -> datetime:
+    # SQLite returns timezone-naive datetimes even for timezone=True columns.
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def _job_snapshot(job: AudienceMetricsJob) -> dict:
+    return {
+        "job_id": job.id,
+        "status": job.status,
+        "processed_contacts": int(job.processed_contacts or 0),
+        "total_contacts": int(job.total_contacts or 0),
+        "progress_percent": int(job.progress_percent or 0),
+        "summary": job.summary,
+        "error": job.error,
+    }
 
 
 def get_audience_metrics_job(job_id: str, user_id: int) -> dict | None:
-    _cleanup()
-    job = _JOBS.get(job_id)
-    if not job or job["user_id"] != user_id:
-        return None
-    public = {key: value for key, value in job.items() if key not in {"user_id", "created_at"}}
-    return dict(public)
+    """Read the job from shared database state, scoped to its owning app user."""
+    db = SessionLocal()
+    try:
+        job = db.query(AudienceMetricsJob).filter_by(id=job_id, user_id=user_id).one_or_none()
+        if job is None:
+            return None
+
+        if job.status in {"queued", "running"}:
+            last_update = _as_utc(job.updated_at)
+            if _now_utc() - last_update > timedelta(minutes=_JOB_STALE_MINUTES):
+                job.status = "failed"
+                job.error = (
+                    "The audience metrics worker stopped reporting progress. "
+                    "Run Find accounts again to start a fresh calculation."
+                )
+                job.updated_at = _now_utc()
+                db.commit()
+
+        return _job_snapshot(job)
+    finally:
+        db.close()
 
 
 def start_audience_metrics_job(
@@ -45,19 +69,29 @@ def start_audience_metrics_job(
     total_contacts: int,
     lookback_days: int,
 ) -> str:
-    _cleanup()
+    """Create a durable job row, then launch its worker in the current event loop."""
     job_id = str(uuid.uuid4())
-    _JOBS[job_id] = {
-        "job_id": job_id,
-        "user_id": user_id,
-        "status": "queued" if total_contacts else "running",
-        "processed_contacts": 0,
-        "total_contacts": total_contacts,
-        "progress_percent": 0 if total_contacts else 100,
-        "summary": None,
-        "error": None,
-        "created_at": time.time(),
-    }
+    db = SessionLocal()
+    try:
+        retention_cutoff = _now_utc() - timedelta(days=_JOB_RETENTION_DAYS)
+        db.query(AudienceMetricsJob).filter(
+            AudienceMetricsJob.created_at < retention_cutoff
+        ).delete(synchronize_session=False)
+        job = AudienceMetricsJob(
+            id=job_id,
+            user_id=user_id,
+            status="queued",
+            processed_contacts=0,
+            total_contacts=max(0, int(total_contacts)),
+            progress_percent=0 if total_contacts else 100,
+            summary=None,
+            error=None,
+        )
+        db.add(job)
+        db.commit()
+    finally:
+        db.close()
+
     task = asyncio.create_task(
         _run_job(job_id, user_id, contact_soql, total_contacts, lookback_days)
     )
@@ -71,11 +105,7 @@ async def _grouped_task_contacts(
     since: str,
     subtype_filter: str,
 ) -> set[str]:
-    """Return unique Contacts with a matching Task subtype.
-
-    This mirrors the original Next.js implementation: query Email, Call, and
-    other Task subtypes separately, rather than filtering Task.Subject.
-    """
+    """Return unique Contacts with a matching Task subtype."""
     if not contact_ids:
         return set()
     query = (
@@ -93,12 +123,9 @@ async def _activity_for_batch(client: SalesforceClient, contact_ids: list[str], 
     if not contact_ids:
         return {"email": set(), "calls": set(), "tasks": set()}
 
-    # Keep this query strategy aligned with the original Next.js app:
-    #   Email: TaskSubtype = 'Email'
-    #   Call:  TaskSubtype = 'Call'
-    #   Other: null or a subtype other than Email/Call
-    # Enhanced EmailMessage records are counted independently through their
-    # EmailMessageRelation rows, exactly as in src/lib/salesforce/audience-metrics.ts.
+    # Match the original Next.js implementation exactly:
+    # separate Email, Call and Other TaskSubtype aggregates, plus enhanced
+    # EmailMessageRelation records. Do not filter by Task.Subject here.
     email_tasks, call_tasks, other_tasks, email_rows = await asyncio.gather(
         _grouped_task_contacts(client, contact_ids, since, "TaskSubtype = 'Email'"),
         _grouped_task_contacts(client, contact_ids, since, "TaskSubtype = 'Call'"),
@@ -129,15 +156,29 @@ async def _run_job(
     total_contacts: int,
     lookback_days: int,
 ) -> None:
-    job = _JOBS[job_id]
     db = SessionLocal()
     try:
+        job = db.query(AudienceMetricsJob).filter_by(id=job_id, user_id=user_id).one_or_none()
+        if job is None:
+            return
         user = db.query(User).filter_by(id=user_id).one_or_none()
         if user is None:
-            raise RuntimeError("The Salesforce user for this audience metrics job no longer exists.")
+            job.status = "failed"
+            job.error = "The Salesforce user for this audience metrics job no longer exists."
+            job.updated_at = _now_utc()
+            db.commit()
+            return
+
         client = SalesforceClient(user, db)
-        job["status"] = "running"
-        since = (datetime.now(timezone.utc) - timedelta(days=lookback_days)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        job.status = "running"
+        job.updated_at = _now_utc()
+        db.commit()
+
+        since = (
+            (_now_utc() - timedelta(days=lookback_days))
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z")
+        )
         page = await client.query(contact_soql)
         global_email: set[str] = set()
         global_calls: set[str] = set()
@@ -170,11 +211,13 @@ async def _run_job(
                     if contact_id in engaged:
                         stats["engaged_ids"].add(contact_id)
 
-                job["processed_contacts"] += len(batch)
+                job.processed_contacts += len(batch)
                 if total_contacts:
-                    job["progress_percent"] = min(
-                        99, int(job["processed_contacts"] * 100 / total_contacts)
+                    job.progress_percent = min(
+                        99, int(job.processed_contacts * 100 / total_contacts)
                     )
+                job.updated_at = _now_utc()
+                db.commit()
 
             next_url = page.get("nextRecordsUrl")
             if not next_url:
@@ -190,7 +233,7 @@ async def _run_job(
             for account_id, stats in account_stats.items()
         }
         engaged_count = min(total_contacts, len(global_engaged))
-        job["summary"] = {
+        job.summary = {
             "total_contacts": total_contacts,
             "engaged": engaged_count,
             "not_engaged": max(0, total_contacts - engaged_count),
@@ -199,12 +242,20 @@ async def _run_job(
             "task_engaged": len(global_tasks),
             "by_account": by_account,
         }
-        job["processed_contacts"] = total_contacts
-        job["progress_percent"] = 100
-        job["status"] = "completed"
+        job.processed_contacts = total_contacts
+        job.progress_percent = 100
+        job.status = "completed"
+        job.error = None
+        job.updated_at = _now_utc()
+        db.commit()
     except Exception as exc:
-        job["status"] = "failed"
-        job["error"] = str(exc)[:1500]
+        db.rollback()
+        job = db.query(AudienceMetricsJob).filter_by(id=job_id, user_id=user_id).one_or_none()
+        if job is not None:
+            job.status = "failed"
+            job.error = str(exc)[:1500]
+            job.updated_at = _now_utc()
+            db.commit()
     finally:
         db.close()
         _TASKS.pop(job_id, None)
