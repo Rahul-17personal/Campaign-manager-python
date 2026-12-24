@@ -14,7 +14,6 @@ from app.salesforce import SalesforceClient, soql_in
 
 _TASKS: dict[str, asyncio.Task] = {}
 _BATCH_SIZE = 500
-_JOB_RETENTION_DAYS = 2
 _JOB_STALE_MINUTES = 15
 
 
@@ -82,6 +81,8 @@ def start_audience_metrics_job(
             progress_percent=0 if total_contacts else 100,
             summary=None,
             error=None,
+            created_at=_now_utc(),
+            updated_at=_now_utc(),
         )
         db.add(job)
         db.commit()
