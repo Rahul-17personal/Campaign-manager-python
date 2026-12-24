@@ -4,12 +4,10 @@ from app.config import settings
 from app.salesforce import SalesforceClient, soql_in, valid_field
 from app.engagement import calculate_engagement
 
-def is_valid_email(value: str) -> bool:
-    candidate = (value or "").strip()
-    if not candidate or any(ch.isspace() for ch in candidate) or candidate.count("@") != 1:
-        return False
-    local, domain = candidate.rsplit("@", 1)
-    return bool(local and "." in domain and not domain.startswith(".") and not domain.endswith("."))
+def has_email_address(value: str) -> bool:
+    # Match the original Next.js eligibility rule: require a non-empty value.
+    # Salesforce opt-out and recent engagement are validated independently.
+    return bool((value or "").strip())
 
 async def validate_contacts(sf: SalesforceClient, contact_ids: list[str], channel: str, lookback_days: int | None = None) -> tuple[list[dict], list[dict]]:
     channel = channel.upper()
@@ -80,7 +78,7 @@ async def validate_contacts(sf: SalesforceClient, contact_ids: list[str], channe
         mobile = str(row.get(names["mobile"]) or "").strip()
         reasons = []
         if channel == "EMAIL":
-            if not is_valid_email(email):
+            if not has_email_address(email):
                 reasons.append("Missing or invalid email address.")
             if row.get(names["optout"]) is not False:
                 reasons.append("Email opt-out is true or could not be verified.")
