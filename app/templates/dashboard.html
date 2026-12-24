@@ -78,7 +78,7 @@
 
 <div id="discovery-message" class="workflow-message" role="status"></div>
 
-<section class="audience-metrics" id="audience-metrics">
+<section class="audience-metrics" id="audience-metrics" hidden>
   <div class="audience-metric purple"><small>Accounts represented</small><strong id="audience-accounts">—</strong><span>Matching accounts</span><i>▦</i></div>
   <div class="audience-metric blue"><small>Matching contacts</small><strong id="audience-contacts">—</strong><span>Contacts across matching accounts</span><i>♙</i></div>
   <div class="audience-metric pink"><small>Engaged contacts</small><strong id="audience-engaged">—</strong><span>Across the full audience</span><i>⌁</i></div>
@@ -88,9 +88,9 @@
   <div class="audience-metric pink"><small>Other tasks</small><strong id="audience-other-activity">—</strong><span>Distinct contacts with other tasks</span><i>✓</i></div>
 </section>
 
-<section class="panel account-selection-panel" id="account-selection-panel">
+<section class="panel account-selection-panel" id="account-selection-panel" hidden>
   <header class="section-heading">
-    <div><div class="section-kicker">▦ STEP 02 · MATCHING ACCOUNTS</div><h2>Select the Accounts for your campaign</h2><p id="account-summary">Search your audience to load matching Salesforce accounts.</p></div>
+    <div><div class="section-kicker">▦ STEP 02 · MATCHING ACCOUNTS</div><h2>Select the Accounts for your campaign</h2><p id="account-summary">Run Find accounts to load matching Salesforce accounts.</p></div>
     <div class="selected-counter"><strong id="selected-account-count">0</strong><small>selected</small></div>
   </header>
   <div class="account-filter-bar">
@@ -119,7 +119,7 @@
   </div>
   <div class="table-wrap workflow-table-wrap">
     <table><thead><tr><th><input id="select-all-accounts" type="checkbox" aria-label="Select all displayed accounts"></th><th>Account</th><th>Industry</th><th>Country / State</th><th>Time zone</th><th>HQ region</th><th>Total contacts</th><th>Engaged</th><th>Not engaged</th></tr></thead>
-      <tbody id="account-rows"><tr><td colspan="9" class="empty">Click Find accounts to load your Salesforce audience.</td></tr></tbody>
+      <tbody id="account-rows"><tr><td colspan="9" class="empty">Run Find accounts above to load your Salesforce audience.</td></tr></tbody>
     </table>
   </div>
   <footer class="selection-footer"><span id="account-selection-note">Select the Accounts you want to include.</span><div><button class="soft-button" id="load-more-accounts" type="button" hidden>Load more accounts</button><button class="primary-action" id="load-contacts" type="button" disabled>Next: Review contacts <b>→</b></button></div></footer>
@@ -127,7 +127,7 @@
 
 <section class="panel contact-stage-panel" id="contact-stage" hidden>
   <header class="section-heading">
-    <div><div class="section-kicker">♙ STEP 03 · CONTACT SELECTION</div><h2>Review your contact audience</h2><p><strong id="contact-count">0 contacts</strong> · The first 10 non-engaged contacts are selected by default. Adjust your selection in the list below.</p></div>
+    <div><div class="section-kicker">♙ STEP 03 · CONTACT SELECTION</div><h2>Review your contact audience</h2><p><strong id="contact-count">Ready to load</strong> · The first 10 non-engaged contacts will be selected by default. Adjust your selection in the list below.</p></div>
     <span class="manual-selection-badge">● Manual selection enabled</span>
   </header>
   <div class="eligibility-guide"><span>⌁</span><p><strong>Eligibility rules</strong> exclude Contacts with logged email, call or other task activity within the last <b id="eligibility-lookback">90</b> days. Calling also requires a Salesforce MobilePhone number and Do Not Call = false.</p></div>
@@ -138,7 +138,7 @@
   </div>
   <section class="contact-results-panel">
     <header class="contact-results-header">
-      <div><div class="section-kicker">SALESFORCE RESULTS</div><h2>Contacts in selected Accounts</h2><p id="contact-results-summary">Select accounts to load matching contacts.</p></div>
+      <div><div class="section-kicker">SALESFORCE RESULTS</div><h2>Contacts in selected Accounts</h2><p id="contact-results-summary">Select Next: Review contacts to load contacts for the selected Accounts.</p></div>
       <div class="contact-actions">
         <button class="soft-button" id="change-accounts" type="button">← Change Accounts</button>
         <button class="soft-button" id="check-email-eligibility" type="button">✉ Check email eligibility</button>
