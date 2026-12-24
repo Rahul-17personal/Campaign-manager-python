@@ -695,7 +695,9 @@ function updateAudienceMetrics() {
     const total = audienceContactTotal !== null ? audienceContactTotal : (contactTotal || loadedContacts.length);
     byId("audience-contacts").textContent = audienceContactTotal !== null || total ? Number(total).toLocaleString() : "—";
   }
-  if (!loadedContacts.length) return;
+  // Once an account search has started, these cards represent the full audience.
+  // Do not replace their pending state with counts from only the selected contact page.
+  if (audienceContactTotal !== null || !loadedContacts.length) return;
   const engaged = loadedContacts.filter((item) => item.engaged).length;
   if (byId("audience-engaged")) byId("audience-engaged").textContent = engaged.toLocaleString();
   if (byId("audience-not-engaged")) byId("audience-not-engaged").textContent = (loadedContacts.length - engaged).toLocaleString();
