@@ -171,7 +171,7 @@ Configure ORUM_ENABLED=true and ORUM_WEBHOOK_SIGNING_KEY. Use the campaign detai
 
 The discovery filters support searchable multi-selection for Country, Industry Group and Individual Industry. Country selection scopes the State, Time Zone and Account HQ Region options. After the Account search, the table can be refined by account name, geography and Min/Max ranges for total, engaged and non-engaged Contacts, with sort options to prioritise the Accounts that have the most non-engaged Contacts.
 
-Per-Account metrics run asynchronously over all Contacts in the matching Account audience. They are calculated in 500-Contact batches and the range filters unlock when the calculation completes. The current job-progress registry is process-local; keep one web process for local use and use a shared job store before multi-worker/multi-replica production deployment.
+Per-Account metrics run asynchronously over all Contacts in the matching Account audience. They are calculated in 500-Contact batches and the range filters unlock when the calculation completes. Job status, progress and results are persisted in the `audience_metrics_jobs` database table, so polling works across web workers and the state remains available across application restarts. A job whose worker stops updating progress for 15 minutes is marked failed and can be restarted with a new account search.
 
 ## Claude prompt parsing
 
