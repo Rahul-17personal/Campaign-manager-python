@@ -1,7 +1,7 @@
 async function jsonFetch(url, options={}){const response=await fetch(url,{headers:{"Content-Type":"application/json",...(options.headers||{})},...options});const raw=await response.text();let data={};try{data=raw?JSON.parse(raw):{};}catch{data={detail:raw||response.statusText||"The server returned an unreadable response."};}if(!response.ok){const detail=data.detail??data.message??data.error??("Request failed ("+response.status+").");throw new Error(typeof detail==="string"?detail:JSON.stringify(detail));}return data;}
 const byId=id=>document.getElementById(id), selectedAccountIds=new Set(), selectedContactIds=new Set();
 let accountCursor=null,contactCursor=null,accountTotal=0,contactTotal=0,audienceContactTotal=null,activeCampaignId=null,autoSelectedInitialContacts=false,lookbackDays=90,contactAccountsSignature=null,contactSearchCompleted=false;
-let contactAutoSelecting=false,contactSelectionTouched=false,contactAutoSelectionRun=0;
+let contactAutoSelecting=false,contactSelectionTouched=false,contactAutoSelectionRun=0,loadingMoreContacts=false,checkingEligibilityChannel=null;
 function setMessage(id,message,error=false){const el=byId(id);if(el){el.textContent=message||"";el.classList.toggle("error",error);}}
 
 const INDUSTRY_GROUPS = ["Consumer/EdTech/Retail", "Industrial & Energy", "BFSI", "HCLS", "Other"];
@@ -737,7 +737,9 @@ function updateSelectionCounts() {
       || !byId("campaign-name")?.value.trim() || !metaReady || !eligibilityReady;
   }
   if (byId("load-contacts")) byId("load-contacts").disabled = selectedAccountIds.size === 0;
-  if (byId("load-more-contacts")) byId("load-more-contacts").disabled = contactAutoSelecting;
+  if (byId("load-more-contacts")) byId("load-more-contacts").disabled = contactAutoSelecting || loadingMoreContacts;
+  if (byId("check-email-eligibility")) byId("check-email-eligibility").disabled = count === 0 || contactAutoSelecting || checkingEligibilityChannel !== null;
+  if (byId("check-call-eligibility")) byId("check-call-eligibility").disabled = count === 0 || contactAutoSelecting || checkingEligibilityChannel !== null;
   document.querySelectorAll("#contact-rows input[type=checkbox]").forEach((box) => {
     if (!box.checked) box.disabled = count >= 50;
   });
@@ -854,12 +856,16 @@ async function loadContacts(next = false) {
   const stage = byId("contact-stage");
   const rows = byId("contact-rows");
   if (!stage || !rows) return;
-  if (next && contactAutoSelecting) return;
+  if (next && (contactAutoSelecting || loadingMoreContacts)) return;
   if (!selectedAccountIds.size) {
     setMessage("contact-load-message", "Select at least one Account before reviewing Contacts.", true);
     return;
   }
   setMessage("contact-load-message", "");
+  if (next) {
+    loadingMoreContacts = true;
+    updateSelectionCounts();
+  }
   const nextButton = byId("load-contacts");
   if (!next && nextButton) {
     nextButton.disabled = true;
@@ -914,6 +920,10 @@ async function loadContacts(next = false) {
   } catch (error) {
     setMessage("contact-load-message", error.message || "Unable to load Contacts from Salesforce.", true);
   } finally {
+    if (next) {
+      loadingMoreContacts = false;
+      updateSelectionCounts();
+    }
     if (!next && nextButton) {
       nextButton.disabled = selectedAccountIds.size === 0;
       nextButton.innerHTML = "Next: Review contacts <b>→</b>";
@@ -992,6 +1002,9 @@ async function checkSelectedEligibility(channel) {
     setMessage("campaign-message", "Select at least one contact first.", true);
     return;
   }
+  if (checkingEligibilityChannel || contactAutoSelecting) return;
+  checkingEligibilityChannel = channel;
+  updateSelectionCounts();
   const button = byId(channel === "EMAIL" ? "check-email-eligibility" : "check-call-eligibility");
   const original = button?.textContent;
   if (button) { button.disabled = true; button.textContent = "Checking…"; }
@@ -1019,7 +1032,9 @@ async function checkSelectedEligibility(channel) {
   } catch (error) {
     setMessage("campaign-message", error.message, true);
   } finally {
+    checkingEligibilityChannel = null;
     if (button) { button.disabled = false; button.textContent = original; }
+    updateSelectionCounts();
   }
 }
 
