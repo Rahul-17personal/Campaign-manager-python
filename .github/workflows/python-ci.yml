@@ -59,6 +59,7 @@ jobs:
         run: |
           node --check app/static/app.js
           node --check app/static/campaign.js
+          node --check app/static/campaign-library.js
       - name: Apply database migrations to clean SQLite
         run: |
           mkdir -p data
