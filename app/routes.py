@@ -14,7 +14,7 @@ from app.config import settings
 from app.db import get_db
 from app.models import User, Campaign, CampaignContact, ActivityEvent, EmailSendLog
 from app.security import current_user, encrypt_token, decrypt_token
-from app.salesforce import make_pkce, authorization_url, exchange_code, login_user, SalesforceClient, valid_field, soql_literal
+from app.salesforce import make_pkce, authorization_url, exchange_code, login_user, SalesforceClient, valid_field, soql_literal, soql_in
 from app.eligibility import validate_contacts
 from app.engagement import calculate_engagement
 from app.integrations import send_power_automate, verify_power_automate, ReplyClient
@@ -440,11 +440,93 @@ async def account_filter_options(request: Request, country: list[str] = Query(de
             result[option_key] = []
     return result
 
+CONTACT_SEARCH_CURSOR_PREFIX = "cmcontacts:"
+
+
+def _encode_contact_search_cursor(user_id: int, payload: dict) -> str:
+    encoded = base64.urlsafe_b64encode(
+        json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    ).decode("ascii").rstrip("=")
+    signed_value = f"{user_id}:{encoded}".encode("utf-8")
+    signature = hmac.new(settings.session_secret.encode("utf-8"), signed_value, hashlib.sha256).hexdigest()
+    return CONTACT_SEARCH_CURSOR_PREFIX + encoded + "." + signature
+
+
+def _decode_contact_search_cursor(token: str, user_id: int) -> dict:
+    try:
+        encoded, supplied_signature = token.removeprefix(CONTACT_SEARCH_CURSOR_PREFIX).split(".", 1)
+        signed_value = f"{user_id}:{encoded}".encode("utf-8")
+        expected_signature = hmac.new(
+            settings.session_secret.encode("utf-8"), signed_value, hashlib.sha256
+        ).hexdigest()
+        if not secrets.compare_digest(expected_signature, supplied_signature):
+            raise ValueError("Invalid signature.")
+        raw = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+        payload = json.loads(raw.decode("utf-8"))
+        if not isinstance(payload, dict) or str(payload.get("user_id")) != str(user_id):
+            raise ValueError("Invalid cursor owner.")
+        expires_at = int(payload.get("expires_at", 0))
+        if expires_at < int(datetime.now(timezone.utc).timestamp()):
+            raise HTTPException(410, "Contact search expired. Click Next again to start a fresh search.")
+        account_ids = payload.get("account_ids", [])
+        if (
+            not isinstance(account_ids, list)
+            or len(account_ids) > 50
+            or any(not isinstance(item, str) or not re.fullmatch(r"[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?", item) for item in account_ids)
+        ):
+            raise ValueError("Invalid Account scope.")
+        if not isinstance(payload.get("search", ""), str) or len(payload.get("search", "")) > 255:
+            raise ValueError("Invalid search.")
+        if not isinstance(payload.get("after_name"), str) or len(payload["after_name"]) > 255:
+            raise ValueError("Invalid Contact name cursor.")
+        if not isinstance(payload.get("after_id"), str) or not re.fullmatch(r"[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?", payload["after_id"]):
+            raise ValueError("Invalid Contact ID cursor.")
+        if not isinstance(payload.get("total_size"), int) or payload["total_size"] < 0:
+            raise ValueError("Invalid Contact total.")
+        if not isinstance(payload.get("lookback_days"), int) or not 1 <= payload["lookback_days"] <= 3650:
+            raise ValueError("Invalid engagement lookback.")
+        return payload
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(400, "Invalid Contact continuation cursor. Run the Contact search again.") from exc
+
+
 @router.get("/api/contacts/search")
-async def contacts_search(request: Request, account_ids: str = "", account_id: str = "", search: str = "", lookback_days: int = Query(90, ge=1, le=3650), limit: int = Query(100, ge=1, le=200), next_records_url: str = "", db: Session = Depends(get_db)):
+async def contacts_search(
+    request: Request,
+    account_ids: str = "",
+    account_id: str = "",
+    search: str = "",
+    lookback_days: int = Query(90, ge=1, le=3650),
+    limit: int = Query(100, ge=1, le=200),
+    next_records_url: str = "",
+    db: Session = Depends(get_db),
+):
     user = require_user(request, db)
     sf = SalesforceClient(user, db)
-    if next_records_url:
+    cursor_payload = None
+    legacy_next_url = bool(next_records_url and not next_records_url.startswith(CONTACT_SEARCH_CURSOR_PREFIX))
+
+    if next_records_url.startswith(CONTACT_SEARCH_CURSOR_PREFIX):
+        cursor_payload = _decode_contact_search_cursor(next_records_url, user.id)
+        if cursor_payload["lookback_days"] != lookback_days:
+            raise HTTPException(400, "The engagement lookback changed. Run the Contact search again.")
+        scoped_account_ids = cursor_payload["account_ids"]
+        search_term = cursor_payload["search"]
+    else:
+        search_term = search.strip()
+        if len(search_term) > 255:
+            raise HTTPException(422, "Contact search must be 255 characters or fewer.")
+        scoped_account_ids = list(dict.fromkeys(
+            item.strip() for item in (account_ids or account_id).split(",") if item.strip()
+        ))
+        if len(scoped_account_ids) > 50:
+            raise HTTPException(422, "Select no more than 50 Accounts for one Contact search.")
+        if any(not re.fullmatch(r"[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?", item) for item in scoped_account_ids):
+            raise HTTPException(422, "One or more Account IDs are invalid.")
+
+    if legacy_next_url:
         expected_prefix = f"/services/data/{settings.salesforce_api_version}/query/"
         if not next_records_url.startswith(expected_prefix) or "://" in next_records_url or next_records_url.startswith("//"):
             raise HTTPException(400, "Invalid Salesforce continuation cursor.")
@@ -452,6 +534,9 @@ async def contacts_search(request: Request, account_ids: str = "", account_id: s
             result = await sf.request("GET", next_records_url)
         except Exception as exc:
             raise HTTPException(502, "Salesforce contact page failed: " + str(exc))
+        rows = result.get("records", [])
+        total_size = int(result.get("totalSize", len(rows)))
+        response_cursor = result.get("nextRecordsUrl")
     else:
         described = await sf.describe("Contact")
         readable = {item["name"] for item in described.get("fields", [])}
@@ -484,30 +569,61 @@ async def contacts_search(request: Request, account_ids: str = "", account_id: s
             if field_name in account_readable and field_name not in selected_account_fields:
                 selected_account_fields.append(field_name)
         selected.extend("Account." + name for name in selected_account_fields)
+
         clauses = []
-        ids = [item.strip() for item in (account_ids or account_id).split(",") if item.strip()]
-        if ids:
-            import re
-            if any(not re.fullmatch(r"[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?", item) for item in ids):
-                raise HTTPException(422, "One or more Account IDs are invalid.")
-            clauses.append("AccountId IN " + soql_in(ids))
-        if search.strip():
-            needle = search.strip().replace("\\", "\\\\").replace("'", "\\'")
+        if scoped_account_ids:
+            clauses.append("AccountId IN " + soql_in(scoped_account_ids))
+        if search_term:
+            needle = search_term.replace("\\", "\\\\").replace("'", "\\'")
             search_clause = "Name LIKE '%" + needle + "%'"
             email_field = valid_field(contact_map["email"])
             if email_field in readable:
                 search_clause = "(" + search_clause + " OR " + email_field + " LIKE '%" + needle + "%')"
             clauses.append(search_clause)
-        soql = "SELECT " + ", ".join(dict.fromkeys(selected)) + " FROM Contact"
-        if clauses:
-            soql += " WHERE " + " AND ".join(clauses)
-        soql += " ORDER BY Name LIMIT " + str(limit)
+
+        base_where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        if cursor_payload:
+            after_name = soql_literal(cursor_payload["after_name"])
+            after_id = soql_literal(cursor_payload["after_id"])
+            clauses.append(f"(Name > {after_name} OR (Name = {after_name} AND Id > {after_id}))")
+            total_size = cursor_payload["total_size"]
+        else:
+            try:
+                count_result = await sf.query(
+                    "SELECT COUNT(Id) totalContacts FROM Contact" + base_where
+                )
+                total_size = int(count_result.get("records", [{}])[0].get("totalContacts") or 0)
+            except Exception as exc:
+                raise HTTPException(502, "Salesforce Contact count failed: " + str(exc))
+
+        page_where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        soql = "SELECT " + ", ".join(dict.fromkeys(selected)) + " FROM Contact" + page_where
+        # Fetch one extra row to determine whether another keyset page exists.
+        # Unlike a SOQL LIMIT on the entire audience, this keeps pagination available
+        # for audiences larger than the first 100 Contacts.
+        soql += " ORDER BY Name, Id LIMIT " + str(limit + 1)
         try:
             result = await sf.query(soql)
         except Exception as exc:
             raise HTTPException(502, "Salesforce contact query failed: " + str(exc))
 
-    rows = result.get("records", [])
+        fetched_rows = result.get("records", [])
+        has_more = len(fetched_rows) > limit
+        rows = fetched_rows[:limit]
+        response_cursor = None
+        if has_more and rows:
+            last_row = rows[-1]
+            response_cursor = _encode_contact_search_cursor(user.id, {
+                "user_id": str(user.id),
+                "account_ids": scoped_account_ids,
+                "search": search_term,
+                "lookback_days": lookback_days,
+                "total_size": total_size,
+                "after_name": str(last_row.get("Name") or ""),
+                "after_id": str(last_row.get("Id") or ""),
+                "expires_at": int(datetime.now(timezone.utc).timestamp()) + 900,
+            })
+
     contact_ids = [row.get("Id") for row in rows if row.get("Id")]
     try:
         engagement = await calculate_engagement(sf, contact_ids, lookback_days)
@@ -535,7 +651,13 @@ async def contacts_search(request: Request, account_ids: str = "", account_id: s
             "task_engaged": bool(activity.get("task_engaged")), "last_task_activity_at": activity.get("last_task_at"),
             "engaged": bool(activity.get("email_engaged") or activity.get("call_engaged") or activity.get("task_engaged")),
         })
-    return {"total_size": result.get("totalSize", len(output)), "records": output, "next_records_url": result.get("nextRecordsUrl"), "lookback_days": lookback_days}
+    return {
+        "total_size": total_size,
+        "records": output,
+        "next_records_url": response_cursor,
+        "lookback_days": lookback_days,
+    }
+
 
 @router.get("/api/campaigns/metadata")
 async def campaign_metadata(request: Request, db: Session = Depends(get_db)):
