@@ -203,16 +203,6 @@
   <div id="saved-campaigns" class="recent-campaign-preview"></div>
 </section>
 
-<section class="integrations-strip" id="integrations">
-  <div><div class="section-kicker">CONNECTED SERVICES</div><h2>Connected services</h2></div>
-  <div class="integration-grid compact">
-    <div class="integration-card"><span class="integration-symbol sf">S</span><div><strong>Salesforce</strong><small>OAuth + per-user REST API</small></div></div>
-    <div class="integration-card"><span class="integration-symbol outlook">O</span><div><strong>Outlook</strong><small id="outlook-status-text">Power Automate sender</small></div><button class="mini-check" id="check-outlook" type="button">Check</button></div>
-    <div class="integration-card"><span class="integration-symbol reply">R</span><div><strong>Reply.io</strong><small id="reply-status-text">API activity sync</small></div><button class="mini-check" id="check-reply" type="button">Check</button></div>
-    <div class="integration-card"><span class="integration-symbol orum">↗</span><div><strong>Orum</strong><small>CSV handoff + signed webhook</small></div></div>
-    <div class="integration-card"><span class="integration-symbol claude">✳</span><div><strong>Claude</strong><small>Natural-language filters</small></div></div>
-  </div>
-  <div class="reply-sync-inline"><label>Reply activity from<input type="date" id="reply-since"></label><label>To<input type="date" id="reply-until"></label><button class="soft-button" id="sync-reply" type="button">Sync Reply activities to Salesforce</button><span id="reply-sync-message" class="message" role="status"></span></div>
-</section>
+
 {% endif %}
 {% endblock %}
