@@ -1,6 +1,7 @@
 async function jsonFetch(url, options={}){const response=await fetch(url,{headers:{"Content-Type":"application/json",...(options.headers||{})},...options});const raw=await response.text();let data={};try{data=raw?JSON.parse(raw):{};}catch{data={detail:raw||response.statusText||"The server returned an unreadable response."};}if(!response.ok){const detail=data.detail??data.message??data.error??("Request failed ("+response.status+").");throw new Error(typeof detail==="string"?detail:JSON.stringify(detail));}return data;}
 const byId=id=>document.getElementById(id), selectedAccountIds=new Set(), selectedContactIds=new Set();
 let accountCursor=null,contactCursor=null,accountTotal=0,contactTotal=0,audienceContactTotal=null,activeCampaignId=null,autoSelectedInitialContacts=false,lookbackDays=90,contactAccountsSignature=null,contactSearchCompleted=false;
+let contactAutoSelecting=false,contactSelectionTouched=false,contactAutoSelectionRun=0;
 function setMessage(id,message,error=false){const el=byId(id);if(el){el.textContent=message||"";el.classList.toggle("error",error);}}
 
 const INDUSTRY_GROUPS = ["Consumer/EdTech/Retail", "Industrial & Energy", "BFSI", "HCLS", "Other"];
@@ -252,6 +253,9 @@ function accountSummary() {
   const accountSignature = [...selectedAccountIds].sort().join(",");
   if (contactAccountsSignature !== accountSignature) {
     contactAccountsSignature = accountSignature;
+    contactAutoSelectionRun += 1;
+    contactAutoSelecting = false;
+    contactSelectionTouched = false;
     loadedContacts = [];
     selectedContactIds.clear();
     contactCursor = null;
@@ -659,10 +663,10 @@ function selectedContactList() {
 }
 
 function contactIsEmailEligible(contact) {
-  const email = String(contact.email || "").trim();
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-    && contact.email_opt_out === false
-    && !contact.engaged;
+  // Match the original Next.js contact-table tab: this view reflects the
+  // Salesforce email opt-out flag. Full eligibility is rechecked separately
+  // before a campaign is saved.
+  return contact.email_opt_out === false;
 }
 
 function contactIsCallEligible(contact) {
@@ -724,6 +728,7 @@ function updateSelectionCounts() {
   if (byId("eligibility-lookback")) byId("eligibility-lookback").textContent = String(Number(byId("lookback-days")?.value || 90));
   if (byId("create-campaign")) { const fields = campaignMetadata?.fields || {}; const metaReady = Boolean(campaignMetadata?.object_createable) && (!fields.Type?.available || Boolean(byId("sf-campaign-type")?.value)) && (!fields.Status?.available || Boolean(byId("sf-campaign-status")?.value)); byId("create-campaign").disabled = count === 0 || count > 50 || !byId("campaign-name")?.value.trim() || !metaReady; }
   if (byId("load-contacts")) byId("load-contacts").disabled = selectedAccountIds.size === 0;
+  if (byId("load-more-contacts")) byId("load-more-contacts").disabled = contactAutoSelecting;
   document.querySelectorAll("#contact-rows input[type=checkbox]").forEach((box) => {
     if (!box.checked) box.disabled = count >= 50;
   });
@@ -766,10 +771,15 @@ function renderContact(contact) {
   box.disabled = selectedContactIds.size >= 50 && !box.checked;
   box.setAttribute("aria-label", "Select " + (contact.name || "contact"));
   box.addEventListener("change", () => {
+    contactSelectionTouched = true;
+    contactAutoSelectionRun += 1;
+    contactAutoSelecting = false;
+    autoSelectedInitialContacts = true;
     if (box.checked) selectedContactIds.add(contact.id);
     else selectedContactIds.delete(contact.id);
     eligibilityResults = {EMAIL: null, CALL: null};
     updateSelectionCounts();
+    setMessage("campaign-message", "Manual selection updated. Automatic default selection will not overwrite your changes.");
   });
   selectCell.appendChild(box);
   tr.appendChild(selectCell);
@@ -835,6 +845,7 @@ async function loadContacts(next = false) {
   const stage = byId("contact-stage");
   const rows = byId("contact-rows");
   if (!stage || !rows) return;
+  if (next && contactAutoSelecting) return;
   if (!selectedAccountIds.size) {
     setMessage("contact-load-message", "Select at least one Account before reviewing Contacts.", true);
     return;
@@ -846,6 +857,9 @@ async function loadContacts(next = false) {
     nextButton.textContent = "Loading contacts…";
   }
   if (!next) {
+    contactAutoSelectionRun += 1;
+    contactAutoSelecting = false;
+    contactSelectionTouched = false;
     // Keep the Contact step hidden until Salesforce successfully returns its rows.
     stage.hidden = true;
     rows.replaceChildren();
@@ -870,9 +884,10 @@ async function loadContacts(next = false) {
     const byIdMap = new Map(loadedContacts.map((item) => [item.id, item]));
     for (const item of pageContacts) byIdMap.set(item.id, item);
     loadedContacts = [...byIdMap.values()];
-    if (!autoSelectedInitialContacts) {
-      for (const item of pageContacts.filter((contact) => !contact.engaged).slice(0, 10)) selectedContactIds.add(item.id);
-      autoSelectedInitialContacts = true;
+    if (!next) {
+      selectedContactIds.clear();
+      loadedContacts.filter((contact) => !contact.engaged).slice(0, 10)
+        .forEach((contact) => selectedContactIds.add(contact.id));
     }
     contactCursor = data.next_records_url || null;
     contactSearchCompleted = true;
@@ -883,13 +898,82 @@ async function loadContacts(next = false) {
     if (byId("step-contacts")) byId("step-contacts").classList.add("active");
     stage.hidden = false;
     setMessage("discovery-message", "");
-    if (!next) stage.scrollIntoView({behavior: "smooth", block: "start"});
+    if (!next) {
+      stage.scrollIntoView({behavior: "smooth", block: "start"});
+      void completeAutomaticContactSelection();
+    }
   } catch (error) {
     setMessage("contact-load-message", error.message || "Unable to load Contacts from Salesforce.", true);
   } finally {
     if (!next && nextButton) {
       nextButton.disabled = selectedAccountIds.size === 0;
       nextButton.innerHTML = "Next: Review contacts <b>→</b>";
+    }
+  }
+}
+
+async function completeAutomaticContactSelection() {
+  const runId = ++contactAutoSelectionRun;
+  const getDefaultIds = () => loadedContacts
+    .filter(contact => !contact.engaged)
+    .slice(0, 10)
+    .map(contact => contact.id);
+  let defaultIds = getDefaultIds();
+
+  if (!contactSelectionTouched) {
+    selectedContactIds.clear();
+    defaultIds.forEach(id => selectedContactIds.add(id));
+  }
+
+  if (defaultIds.length >= 10 || !contactCursor) {
+    autoSelectedInitialContacts = true;
+    renderContactRows();
+    updateSelectionCounts();
+    setMessage("campaign-message", "Automatically selected " + defaultIds.length + " non-engaged Contacts.");
+    return;
+  }
+
+  contactAutoSelecting = true;
+  updateSelectionCounts();
+  setMessage("campaign-message", "Finding the first 10 non-engaged Contacts across the full selected-Account audience...");
+
+  try {
+    while (defaultIds.length < 10 && contactCursor && !contactSelectionTouched && runId === contactAutoSelectionRun) {
+      const params = new URLSearchParams({
+        lookback_days: String(Number(byId("lookback-days")?.value || 90)),
+        limit: "100",
+        next_records_url: contactCursor,
+      });
+      const data = await jsonFetch("/api/contacts/search?" + params.toString());
+      if (runId !== contactAutoSelectionRun || contactSelectionTouched) return;
+
+      const contactsById = new Map(loadedContacts.map(contact => [contact.id, contact]));
+      for (const contact of data.records || []) contactsById.set(contact.id, contact);
+      loadedContacts = [...contactsById.values()];
+      contactCursor = data.next_records_url || null;
+      defaultIds = getDefaultIds();
+
+      selectedContactIds.clear();
+      defaultIds.forEach(id => selectedContactIds.add(id));
+      if (byId("load-more-contacts")) byId("load-more-contacts").hidden = !contactCursor;
+      renderContactRows();
+      updateSelectionCounts();
+      updateAudienceMetrics();
+    }
+  } catch (error) {
+    if (runId === contactAutoSelectionRun) {
+      setMessage("campaign-message", "Automatic selection could not scan the complete audience: " + error.message, true);
+    }
+  } finally {
+    if (runId === contactAutoSelectionRun) {
+      contactAutoSelecting = false;
+      autoSelectedInitialContacts = true;
+      renderContactRows();
+      updateSelectionCounts();
+      if (!contactSelectionTouched) {
+        setMessage("campaign-message", "Automatically selected " + defaultIds.length +
+          " non-engaged Contacts" + (defaultIds.length < 10 ? " (all available non-engaged Contacts)" : "") + ".");
+      }
     }
   }
 }
@@ -943,11 +1027,27 @@ document.querySelectorAll("[data-contact-filter]").forEach((button) => button.ad
 byId("check-email-eligibility")?.addEventListener("click", () => checkSelectedEligibility("EMAIL"));
 byId("check-call-eligibility")?.addEventListener("click", () => checkSelectedEligibility("CALL"));
 byId("change-accounts")?.addEventListener("click", () => {
+  contactAutoSelectionRun += 1;
+  contactAutoSelecting = false;
+  contactSelectionTouched = false;
+  loadedContacts = [];
+  selectedContactIds.clear();
+  contactCursor = null;
+  contactTotal = 0;
+  autoSelectedInitialContacts = false;
+  contactSearchCompleted = false;
+  eligibilityResults = {EMAIL: null, CALL: null};
   if (byId("contact-stage")) byId("contact-stage").hidden = true;
+  renderContactRows();
+  updateSelectionCounts();
   if (byId("account-selection-panel")) byId("account-selection-panel").scrollIntoView({behavior: "smooth", block: "start"});
 });
 byId("refresh-contacts")?.addEventListener("click", () => loadContacts(false));
 byId("select-all-contacts")?.addEventListener("change", (event) => {
+  contactSelectionTouched = true;
+  contactAutoSelectionRun += 1;
+  contactAutoSelecting = false;
+  autoSelectedInitialContacts = true;
   const visible = loadedContacts.filter(contactMatchesFilter);
   for (const contact of visible) {
     if (event.target.checked && selectedContactIds.size < 50) selectedContactIds.add(contact.id);
