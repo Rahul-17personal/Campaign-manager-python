@@ -572,6 +572,20 @@ async def contacts_search(
                 selected_account_fields.append(field_name)
         selected.extend("Account." + name for name in selected_account_fields)
 
+        if scoped_account_ids:
+            try:
+                accessible_accounts = await sf.query(
+                    "SELECT Id FROM Account WHERE Id IN " + soql_in(scoped_account_ids)
+                )
+            except Exception as exc:
+                raise HTTPException(502, "Selected Salesforce Accounts could not be verified: " + str(exc))
+            accessible_ids = {str(row.get("Id")) for row in accessible_accounts.get("records", [])}
+            if accessible_ids != set(scoped_account_ids):
+                raise HTTPException(
+                    403,
+                    "One or more selected Accounts are unavailable to your Salesforce user. Return to Account selection and refresh the list.",
+                )
+
         clauses = []
         if scoped_account_ids:
             clauses.append("AccountId IN " + soql_in(scoped_account_ids))
