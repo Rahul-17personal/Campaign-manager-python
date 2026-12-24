@@ -279,8 +279,10 @@ function accountSummary() {
   if (byId("load-contacts")) byId("load-contacts").disabled = selectedAccountIds.size === 0;
   if (byId("account-selection-note")) byId("account-selection-note").textContent =
     selectedAccountIds.size + " account(s) selected. Selection is retained when you refine the table filters.";
-  if (byId("contact-stage")) byId("contact-stage").hidden = selectedAccountIds.size === 0;
-  if (byId("step-contacts")) byId("step-contacts").classList.toggle("active", selectedAccountIds.size > 0);
+  // Selecting or changing Accounts must never reveal the Contact step.
+  // The Contact step is opened only after the user clicks Next: Review contacts.
+  if (byId("contact-stage")) byId("contact-stage").hidden = true;
+  if (byId("step-contacts")) byId("step-contacts").classList.remove("active");
 }
 
 function numericRangePass(value, minText, maxText) {
@@ -833,7 +835,18 @@ async function loadContacts(next = false) {
   const stage = byId("contact-stage");
   const rows = byId("contact-rows");
   if (!stage || !rows) return;
+  if (!selectedAccountIds.size) {
+    setMessage("discovery-message", "Select at least one Account before reviewing Contacts.", true);
+    return;
+  }
+  const nextButton = byId("load-contacts");
+  if (!next && nextButton) {
+    nextButton.disabled = true;
+    nextButton.textContent = "Loading contacts…";
+  }
   if (!next) {
+    // Keep the Contact step hidden until Salesforce successfully returns its rows.
+    stage.hidden = true;
     rows.replaceChildren();
     loadedContacts = [];
     selectedContactIds.clear();
@@ -842,13 +855,7 @@ async function loadContacts(next = false) {
     autoSelectedInitialContacts = false;
     contactSearchCompleted = false;
     eligibilityResults = {EMAIL: null, CALL: null};
-    stage.hidden = false;
     setContactFilter("all");
-    stage.scrollIntoView({behavior: "smooth", block: "start"});
-  }
-  if (!selectedAccountIds.size) {
-    setMessage("campaign-message", "Select at least one Account before loading Contacts.", true);
-    return;
   }
   const params = new URLSearchParams();
   params.set("lookback_days", String(Number(byId("lookback-days")?.value || 90)));
@@ -873,9 +880,16 @@ async function loadContacts(next = false) {
     updateSelectionCounts();
     updateAudienceMetrics();
     if (byId("step-contacts")) byId("step-contacts").classList.add("active");
-    setMessage("campaign-message", "");
+    stage.hidden = false;
+    setMessage("discovery-message", "");
+    if (!next) stage.scrollIntoView({behavior: "smooth", block: "start"});
   } catch (error) {
-    setMessage("campaign-message", error.message, true);
+    setMessage("discovery-message", error.message, true);
+  } finally {
+    if (!next && nextButton) {
+      nextButton.disabled = selectedAccountIds.size === 0;
+      nextButton.innerHTML = "Next: Review contacts <b>→</b>";
+    }
   }
 }
 
