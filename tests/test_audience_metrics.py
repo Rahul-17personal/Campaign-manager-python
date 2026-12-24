@@ -95,14 +95,19 @@ def test_account_metrics_are_calculated_per_account_and_scoped_to_user(monkeypat
             total_contacts=4,
             lookback_days=90,
         )
+        # A fresh database session can see the queued job before the worker runs.
+        queued_snapshot = audience_metrics.get_audience_metrics_job(job_id, 77)
         await audience_metrics._TASKS[job_id]
         return (
+            queued_snapshot,
             audience_metrics.get_audience_metrics_job(job_id, 77),
             audience_metrics.get_audience_metrics_job(job_id, 78),
         )
 
-    snapshot, other_user_snapshot = asyncio.run(scenario())
+    queued_snapshot, snapshot, other_user_snapshot = asyncio.run(scenario())
 
+    assert queued_snapshot is not None
+    assert queued_snapshot["status"] == "queued"
     assert snapshot is not None
     assert snapshot["status"] == "completed"
     assert snapshot["processed_contacts"] == 4
