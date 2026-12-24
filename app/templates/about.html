@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="workspace-breadcrumb"><span>Workspace</span><b>/</b><strong>About application</strong></div>
+
+<section class="discover-hero about-app-hero">
+  <div>
+    <div class="discover-kicker">APPLICATION OVERVIEW</div>
+    <h1>About Campaign Manager</h1>
+    <p>One workspace to discover Salesforce audiences, coordinate outreach, and understand campaign activity.</p>
+  </div>
+  <div class="about-app-identity">
+    <span class="about-app-mark">CM</span>
+    <div><strong>Campaign Manager</strong><small>Salesforce-connected outreach workspace</small></div>
+  </div>
+</section>
+
+<section class="integrations-strip about-integrations" id="integrations">
+  <div class="about-section-heading">
+    <div>
+      <div class="section-kicker">CONNECTED SERVICES</div>
+      <h2>Connected services</h2>
+      <p>Review the services used by Campaign Manager and check the available connections.</p>
+    </div>
+  </div>
+  <div class="integration-grid compact">
+    <div class="integration-card"><span class="integration-symbol sf">S</span><div><strong>Salesforce</strong><small>OAuth + per-user REST API</small></div></div>
+    <div class="integration-card"><span class="integration-symbol outlook">O</span><div><strong>Outlook</strong><small id="outlook-status-text">Power Automate sender</small></div><button class="mini-check" id="check-outlook" type="button">Check</button></div>
+    <div class="integration-card"><span class="integration-symbol reply">R</span><div><strong>Reply.io</strong><small id="reply-status-text">API activity sync</small></div><button class="mini-check" id="check-reply" type="button">Check</button></div>
+    <div class="integration-card"><span class="integration-symbol orum">↗</span><div><strong>Orum</strong><small>CSV handoff + signed webhook</small></div></div>
+    <div class="integration-card"><span class="integration-symbol claude">✳</span><div><strong>Claude</strong><small>Natural-language filters</small></div></div>
+  </div>
+  <div class="reply-sync-inline">
+    <div class="reply-sync-copy"><strong>Reply.io activity synchronisation</strong><small>Import Reply.io activity into Salesforce for the selected date range.</small></div>
+    <label>Reply activity from<input type="date" id="reply-since"></label>
+    <label>To<input type="date" id="reply-until"></label>
+    <button class="soft-button" id="sync-reply" type="button">Sync Reply activities to Salesforce</button>
+    <span id="reply-sync-message" class="message" role="status"></span>
+  </div>
+</section>
+
+<section class="about-capabilities-grid">
+  <article class="about-capability-card">
+    <span>01</span>
+    <h3>Audience discovery</h3>
+    <p>Find target Salesforce accounts and contacts using geography, industry, ownership, and engagement filters.</p>
+  </article>
+  <article class="about-capability-card">
+    <span>02</span>
+    <h3>Campaign execution</h3>
+    <p>Prepare email and calling campaigns, review eligibility, and coordinate outreach from one workspace.</p>
+  </article>
+  <article class="about-capability-card">
+    <span>03</span>
+    <h3>Activity visibility</h3>
+    <p>Bring supported outreach activity into Salesforce and review campaign performance through reports.</p>
+  </article>
+</section>
+{% endblock %}
