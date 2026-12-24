@@ -69,14 +69,16 @@
             <small id="draft-help">Use account industry and campaign context to personalise the message.</small>
           </section>
           <div class="email-editor">
-            <div class="email-editor-toolbar" aria-label="Formatting shortcuts">
-              <button type="button" data-wrap-tag="b" title="Bold"><b>B</b></button>
-              <button type="button" data-wrap-tag="i" title="Italic"><i>I</i></button>
-              <button type="button" data-wrap-tag="u" title="Underline"><u>U</u></button>
-              <span></span><button type="button" data-insert-html="<ul><li>List item</li></ul>" title="Bullet list">☷</button>
-              <button type="button" data-insert-html="<a href='https://example.com'>Link text</a>" title="Insert link">↗</button>
+            <div class="email-editor-toolbar" role="toolbar" aria-label="Email formatting">
+              <button type="button" data-editor-command="bold" title="Bold" aria-label="Bold"><b>B</b></button>
+              <button type="button" data-editor-command="italic" title="Italic" aria-label="Italic"><i>I</i></button>
+              <button type="button" data-editor-command="underline" title="Underline" aria-label="Underline"><u>U</u></button>
+              <span></span>
+              <button type="button" data-editor-command="insertUnorderedList" title="Bullet list" aria-label="Bullet list">☷</button>
+              <button type="button" id="composer-insert-link" title="Insert link" aria-label="Insert link">↗</button>
             </div>
-            <textarea id="composer-html" rows="13" spellcheck="true" placeholder="Write your personalised email in HTML. Merge fields: &#123;&#123;firstName&#125;&#125;, &#123;&#123;lastName&#125;&#125;, &#123;&#123;fullName&#125;&#125;, &#123;&#123;email&#125;&#125;, &#123;&#123;accountName&#125;&#125;, &#123;&#123;industry&#125;&#125;, &#123;&#123;campaignName&#125;&#125;, &#123;&#123;senderName&#125;&#125;"></textarea>
+            <div id="composer-editor" class="email-editor-surface" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Email message" data-placeholder="Write your email here. Use the formatting buttons above. Merge fields: {{firstName}}, {{lastName}}, {{fullName}}, {{email}}, {{accountName}}, {{industry}}, {{campaignName}}, {{senderName}}"></div>
+            <textarea id="composer-html" hidden aria-hidden="true" tabindex="-1"></textarea>
           </div>
           <div class="composer-attachments"><label for="composer-attachments">＋ Attach files</label><input id="composer-attachments" type="file" multiple hidden><span id="composer-attachment-names">No attachments selected · 8 files / 2.8 MB combined</span></div>
         </div>
