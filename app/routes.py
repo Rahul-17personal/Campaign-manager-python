@@ -1070,6 +1070,22 @@ async def _salesforce_campaign_performance(user: User, db: Session, cutoff):
                 team_field = ""
             if team_field not in described:
                 team_field = ""
+        else:
+            # Prefer a readable custom field whose API name or label identifies
+            # the Campaign's team, without requiring an env setting in common orgs.
+            team_candidates = [
+                name for name, field in described.items()
+                if "team" in (name or "").lower()
+                and field.get("type") in {"string", "picklist", "textarea"}
+            ]
+            if not team_candidates:
+                team_candidates = [
+                    name for name, field in described.items()
+                    if "team" in str(field.get("label") or "").lower()
+                    and field.get("type") in {"string", "picklist", "textarea"}
+                ]
+            if team_candidates:
+                team_field = sorted(team_candidates, key=lambda name: (name.lower() != "team__c", len(name), name))[0]
         if team_field and team_field not in selected:
             selected.append(team_field)
 
@@ -1227,7 +1243,9 @@ def _report_payload(user: User, db: Session, period: str):
         email_skipped_count = sum(1 for item in campaign_contacts if item.email_status == "SKIPPED")
         call_completed_count = sum(1 for item in campaign_contacts if item.call_status == "COMPLETED")
         call_failed_count = sum(1 for item in campaign_contacts if item.call_status == "FAILED")
-        team_value = (campaign.filters or {}).get("team") or (campaign.salesforce_fields or {}).get(settings.sf_campaign_team_field) if settings.sf_campaign_team_field else (campaign.filters or {}).get("team")
+        team_value = (campaign.filters or {}).get("team")
+        if not team_value and settings.sf_campaign_team_field:
+            team_value = (campaign.salesforce_fields or {}).get(settings.sf_campaign_team_field)
         owner_user = campaign.owner
         channel_outcome = (
             (str(email_accepted_count) + " accepted",
