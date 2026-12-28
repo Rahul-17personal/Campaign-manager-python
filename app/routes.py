@@ -1233,7 +1233,7 @@ def _report_payload(user: User, db: Session, period: str):
             daily["clicks"] += 1
 
     campaign_rows = []
-    for campaign in all_campaigns:
+    for campaign in campaigns:
         campaign_contacts = campaign.contacts
         campaign_runs = [run for run in runs if run.campaign_id == campaign.id]
         campaign_sends = [item for item in sends if item.campaign_id == campaign.id]
@@ -1284,7 +1284,7 @@ def _report_payload(user: User, db: Session, period: str):
         "summary": {
             "campaign_count": len(campaigns),
             "total_campaign_count": len(all_campaigns),
-            "active_campaign_count": sum(1 for item in all_campaigns if item.status not in {"ARCHIVED", "COMPLETED"}),
+            "active_campaign_count": sum(1 for item in campaigns if item.status not in {"ARCHIVED", "COMPLETED"}),
             "archived_campaign_count": sum(1 for item in all_campaigns if item.archived_at is not None),
             "contact_count": len(contacts),
             "account_count": len({item.salesforce_account_id for item in contacts if item.salesforce_account_id}),
@@ -1343,13 +1343,17 @@ async def report_summary(request: Request, period: str = Query("30d"), db: Sessi
 async def report_analytics(request: Request, period: str = Query("30d"), db: Session = Depends(get_db)):
     user = require_user(request, db)
     result = _report_payload(user, db, period)
-    combined, salesforce_error = await _campaign_performance_rows(user, db, result, None)
+    cutoff = _report_cutoff(period)
+    combined, salesforce_error = await _campaign_performance_rows(user, db, result, cutoff)
     result["campaign_performance"] = combined
     result["salesforce_campaign_error"] = salesforce_error
+    result["summary"]["campaign_count"] = len(combined)
+    result["summary"]["total_campaign_count"] = len(combined)
     result["summary"]["active_campaign_count"] = sum(
         1 for item in combined
-        if str(item.get("salesforce_status") or item.get("status") or "").lower()
-        not in {"archived", "completed", "inactive"}
+        if str(
+            (item.get("status") if item.get("source") == "Campaign Manager" else item.get("salesforce_status")) or ""
+        ).upper() not in {"ARCHIVED", "COMPLETED", "INACTIVE"}
     )
     return result
 
@@ -1370,7 +1374,7 @@ async def report_export(request: Request, period: str = Query("30d"), db: Sessio
                 contact.account_name or "", " ".join(part for part in [contact.first_name, contact.last_name] if part),
                 contact.email or "", contact.email_status, contact.call_status, contact.last_error or ""])
 
-    performance_rows, _ = await _campaign_performance_rows(user, db, result, None)
+    performance_rows, _ = await _campaign_performance_rows(user, db, result, _report_cutoff(period))
     writer.writerow([])
     writer.writerow(["CAMPAIGN PERFORMANCE"])
     writer.writerow(["Campaign", "Source", "Channel / Type", "Team", "Owner", "Created By", "Members", "Contacts", "Leads", "Outcome", "Salesforce Status", "Cadence", "Created"])
