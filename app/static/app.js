@@ -1,5 +1,5 @@
 async function jsonFetch(url, options={}){const response=await fetch(url,{headers:{"Content-Type":"application/json",...(options.headers||{})},...options});const raw=await response.text();let data={};try{data=raw?JSON.parse(raw):{};}catch{data={detail:raw||response.statusText||"The server returned an unreadable response."};}if(!response.ok){const detail=data.detail??data.message??data.error??("Request failed ("+response.status+").");throw new Error(typeof detail==="string"?detail:JSON.stringify(detail));}return data;}
-const byId=id=>document.getElementById(id), selectedAccountIds=new Set(), selectedContactIds=new Set();
+const byId=id=>document.getElementById(id), selectedAccountIds=new Set(), selectedContactIds=new Set(), existingCampaignContactIds=new Set(window.EXISTING_CAMPAIGN_CONTACT_IDS || []);
 let accountCursor=null,contactCursor=null,accountTotal=0,contactTotal=0,audienceContactTotal=null,activeCampaignId=null,autoSelectedInitialContacts=false,lookbackDays=90,contactAccountsSignature=null,contactSearchCompleted=false;
 let contactAutoSelecting=false,contactSelectionTouched=false,contactAutoSelectionRun=0,loadingMoreContacts=false,checkingEligibilityChannel=null,contactSearchGeneration=0;
 function setMessage(id,message,error=false){const el=byId(id);if(el){el.textContent=message||"";el.classList.toggle("error",error);}}
@@ -658,7 +658,7 @@ let eligibilityResults = {EMAIL: null, CALL: null};
 let campaignMetadata = null;
 
 function currentChannel() {
-  return byId("campaign-channel")?.value || "EMAIL";
+  return window.EXISTING_CAMPAIGN_CHANNEL || byId("campaign-channel")?.value || "EMAIL";
 }
 
 function selectedContactList() {
@@ -721,7 +721,7 @@ function updateSelectionCounts() {
   if (byId("contact-count")) byId("contact-count").textContent =
     contactSearchCompleted ? total.toLocaleString() + " contacts" : (selectedAccountIds.size ? "Ready to load" : "0 contacts");
   if (byId("selected-count")) byId("selected-count").textContent = count + " selected";
-  if (byId("contact-selection-summary")) byId("contact-selection-summary").textContent = count + " contacts selected · Maximum 50 per campaign";
+  if (byId("contact-selection-summary")) byId("contact-selection-summary").textContent = count + " contacts selected · Maximum 50 per " + (window.EXISTING_CAMPAIGN_ID ? "addition" : "campaign");
   if (byId("batch-count")) byId("batch-count").textContent = count + " / 50";
   if (byId("contact-results-summary")) byId("contact-results-summary").textContent =
     contactSearchCompleted
@@ -729,6 +729,11 @@ function updateSelectionCounts() {
       : (selectedAccountIds.size ? "Choose Next: Review contacts to load the selected Accounts." : "Select an Account to load matching contacts.");
   if (byId("contact-activity-window")) byId("contact-activity-window").textContent = (Number(byId("lookback-days")?.value || 90)) + " days";
   if (byId("eligibility-lookback")) byId("eligibility-lookback").textContent = String(Number(byId("lookback-days")?.value || 90));
+  if (byId("add-selected-contacts")) {
+    const eligibility = eligibilityResults[currentChannel()];
+    byId("add-selected-contacts").disabled = !window.EXISTING_CAMPAIGN_ID || count === 0 || count > 50
+      || !eligibility || eligibility.channel !== currentChannel() || eligibility.eligible_count !== count;
+  }
   if (byId("create-campaign")) {
     const fields = campaignMetadata?.fields || {};
     const metaReady = Boolean(campaignMetadata?.object_createable)
@@ -744,7 +749,9 @@ function updateSelectionCounts() {
   if (byId("check-email-eligibility")) byId("check-email-eligibility").disabled = count === 0 || contactAutoSelecting || checkingEligibilityChannel !== null;
   if (byId("check-call-eligibility")) byId("check-call-eligibility").disabled = count === 0 || contactAutoSelecting || checkingEligibilityChannel !== null;
   document.querySelectorAll("#contact-rows input[type=checkbox]").forEach((box) => {
-    if (!box.checked) box.disabled = count >= 50;
+    const contactId = box.closest("tr")?.dataset.contactId;
+    const alreadyInCampaign = Boolean(contactId && existingCampaignContactIds.has(contactId));
+    if (!box.checked) box.disabled = alreadyInCampaign || count >= 50;
   });
   const email = eligibilityResults.EMAIL;
   const call = eligibilityResults.CALL;
@@ -781,8 +788,9 @@ function renderContact(contact) {
   const selectCell = document.createElement("td");
   const box = document.createElement("input");
   box.type = "checkbox";
+  const alreadyInCampaign = existingCampaignContactIds.has(contact.id);
   box.checked = selectedContactIds.has(contact.id);
-  box.disabled = selectedContactIds.size >= 50 && !box.checked;
+  box.disabled = alreadyInCampaign || (selectedContactIds.size >= 50 && !box.checked);
   box.setAttribute("aria-label", "Select " + (contact.name || "contact"));
   box.addEventListener("change", () => {
     contactSelectionTouched = true;
@@ -803,7 +811,7 @@ function renderContact(contact) {
   name.textContent = contact.name || "Unnamed contact";
   const title = document.createElement("small");
   title.className = "contact-secondary";
-  title.textContent = contact.title || "Salesforce Contact";
+  title.textContent = alreadyInCampaign ? "Already in this campaign" : (contact.title || "Salesforce Contact");
   contactCell.append(name, title);
   tr.appendChild(contactCell);
 
@@ -906,7 +914,7 @@ async function loadContacts(next = false) {
     loadedContacts = [...byIdMap.values()];
     if (!next) {
       selectedContactIds.clear();
-      loadedContacts.filter((contact) => !contact.engaged).slice(0, 10)
+      loadedContacts.filter((contact) => !contact.engaged && !existingCampaignContactIds.has(contact.id)).slice(0, 10)
         .forEach((contact) => selectedContactIds.add(contact.id));
     }
     contactCursor = data.next_records_url || null;
@@ -941,7 +949,7 @@ async function loadContacts(next = false) {
 async function completeAutomaticContactSelection() {
   const runId = ++contactAutoSelectionRun;
   const getDefaultIds = () => loadedContacts
-    .filter(contact => !contact.engaged)
+    .filter(contact => !contact.engaged && !existingCampaignContactIds.has(contact.id))
     .slice(0, 10)
     .map(contact => contact.id);
   let defaultIds = getDefaultIds();
@@ -1093,7 +1101,7 @@ byId("select-all-contacts")?.addEventListener("change", (event) => {
   autoSelectedInitialContacts = true;
   const visible = loadedContacts.filter(contactMatchesFilter);
   for (const contact of visible) {
-    if (event.target.checked && selectedContactIds.size < 50) selectedContactIds.add(contact.id);
+    if (event.target.checked && !existingCampaignContactIds.has(contact.id) && selectedContactIds.size < 50) selectedContactIds.add(contact.id);
     else if (!event.target.checked) selectedContactIds.delete(contact.id);
   }
   eligibilityResults = {EMAIL: null, CALL: null};
@@ -1233,6 +1241,46 @@ async function createCampaign() {
   }
 }
 byId("create-campaign")?.addEventListener("click", createCampaign);
+
+async function addSelectedContactsToExistingCampaign() {
+  const campaignId = window.EXISTING_CAMPAIGN_ID;
+  const button = byId("add-selected-contacts");
+  if (!campaignId || !button) return;
+  const ids = selectedContactList();
+  const channel = currentChannel();
+  if (!ids.length || ids.length > 50) {
+    setMessage("campaign-message", "Select between 1 and 50 new contacts for this addition.", true);
+    return;
+  }
+  const eligibility = eligibilityResults[channel];
+  if (!eligibility || eligibility.channel !== channel || eligibility.eligible_count !== ids.length) {
+    setMessage("campaign-message", channel === "CALL"
+      ? "Run Check calling eligibility and review the results before adding contacts."
+      : "Run Check email eligibility and review the results before adding contacts.", true);
+    return;
+  }
+  button.disabled = true;
+  button.textContent = "Adding contacts…";
+  try {
+    const result = await jsonFetch("/api/campaigns/" + encodeURIComponent(campaignId) + "/contacts", {
+      method: "POST",
+      body: JSON.stringify({
+        contact_ids: ids,
+        lookback_days: Number(byId("lookback-days")?.value || 90),
+        filters: accountFilters()
+      })
+    });
+    setMessage("campaign-message", "Added " + result.added_count + " contacts · already present " + result.already_present_count + " · campaign total " + result.total_contacts + ".");
+    window.location.href = "/campaigns/" + encodeURIComponent(campaignId);
+  } catch (error) {
+    setMessage("campaign-message", error.message, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Add selected contacts →";
+    updateSelectionCounts();
+  }
+}
+byId("add-selected-contacts")?.addEventListener("click", addSelectedContactsToExistingCampaign);
 
 async function filesToAttachments(files){const result=[];let total=0;for(const file of files){const bytes=new Uint8Array(await file.arrayBuffer());total+=bytes.length;if(result.length>=8||total>2800000)throw new Error("Choose up to 8 files and keep combined attachment size under 2.8 MB.");let binary="";for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));result.push({name:file.name,contentType:file.type||"application/octet-stream",contentBytes:btoa(binary)});}return result;}
 byId("send-campaign")?.addEventListener("click",async()=>{if(!activeCampaignId)return;const button=byId("send-campaign");button.disabled=true;button.textContent="Sending…";try{const attachments=await filesToAttachments(byId("email-attachments")?.files||[]),split=v=>v.split(",").map(x=>x.trim()).filter(Boolean);const result=await jsonFetch("/api/campaigns/"+encodeURIComponent(activeCampaignId)+"/send",{method:"POST",body:JSON.stringify({subject:byId("email-subject").value,html:byId("email-html").value,cc:split(byId("email-cc").value),bcc:split(byId("email-bcc").value),attachments})});setMessage("send-message","Accepted: "+result.accepted_count+" · Failed: "+result.failed_count+" · Unknown: "+result.unknown_count+" · Salesforce activity sync failures: "+result.salesforce_activity_sync_failed);await loadSavedCampaigns();}catch(error){setMessage("send-message",error.message,true);}finally{button.disabled=false;button.textContent="Send through Outlook";}});
