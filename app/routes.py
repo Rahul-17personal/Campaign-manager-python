@@ -1082,7 +1082,7 @@ async def _salesforce_campaign_performance(user: User, db: Session, cutoff):
 
         where = ""
         if cutoff:
-            where = " WHERE CreatedDate >= " + soql_literal(cutoff.isoformat())
+            where = " WHERE CreatedDate >= " + cutoff.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         soql = "SELECT " + ", ".join(dict.fromkeys(selected)) + " FROM Campaign" + where + " ORDER BY CreatedDate DESC"
         try:
             rows = await sf.query_all(soql, 5000)
@@ -1217,7 +1217,7 @@ def _report_payload(user: User, db: Session, period: str):
             daily["clicks"] += 1
 
     campaign_rows = []
-    for campaign in campaigns:
+    for campaign in all_campaigns:
         campaign_contacts = campaign.contacts
         campaign_runs = [run for run in runs if run.campaign_id == campaign.id]
         campaign_sends = [item for item in sends if item.campaign_id == campaign.id]
@@ -1325,11 +1325,9 @@ async def report_summary(request: Request, period: str = Query("30d"), db: Sessi
 async def report_analytics(request: Request, period: str = Query("30d"), db: Session = Depends(get_db)):
     user = require_user(request, db)
     result = _report_payload(user, db, period)
-    combined, salesforce_error = await _campaign_performance_rows(user, db, result, _report_cutoff(period))
+    combined, salesforce_error = await _campaign_performance_rows(user, db, result, None)
     result["campaign_performance"] = combined
     result["salesforce_campaign_error"] = salesforce_error
-    result["summary"]["campaign_count"] = len(combined)
-    result["summary"]["total_campaign_count"] = len(combined)
     result["summary"]["active_campaign_count"] = sum(
         1 for item in combined
         if str(item.get("salesforce_status") or item.get("status") or "").lower()
