@@ -111,7 +111,7 @@ el("detail-send")?.addEventListener("click",async()=>{
       subject:el("detail-email-subject").value,html:el("detail-email-html").value,
       cc:split(el("detail-email-cc").value),bcc:split(el("detail-email-bcc").value),attachments
     })});
-    message("detail-send-message","Accepted "+result.accepted_count+" · failed "+result.failed_count+" · unknown "+result.unknown_count+" · Salesforce Task sync failures "+result.salesforce_activity_sync_failed);
+    message("detail-send-message","Accepted "+result.accepted_count+" · failed "+result.failed_count+" · unknown "+result.unknown_count+" · remaining retryable "+(result.remaining_retryable_count??0)+" · Salesforce Task sync failures "+result.salesforce_activity_sync_failed);
     await loadCampaign();
   }catch(e){message("detail-send-message",e.message,true);}finally{button.disabled=false;button.textContent="Send through Outlook";}
 });
