@@ -1351,6 +1351,20 @@ async def report_export(request: Request, period: str = Query("30d"), db: Sessio
             writer.writerow([campaign.name, campaign.channel, campaign.status, contact.salesforce_contact_id,
                 contact.account_name or "", " ".join(part for part in [contact.first_name, contact.last_name] if part),
                 contact.email or "", contact.email_status, contact.call_status, contact.last_error or ""])
+
+    performance_rows, _ = await _campaign_performance_rows(user, db, result, None)
+    writer.writerow([])
+    writer.writerow(["CAMPAIGN PERFORMANCE"])
+    writer.writerow(["Campaign", "Source", "Channel / Type", "Team", "Owner", "Created By", "Members", "Contacts", "Leads", "Outcome", "Salesforce Status", "Cadence", "Created"])
+    for item in performance_rows:
+        writer.writerow([
+            item.get("name") or "", item.get("source") or "", item.get("channel") or "",
+            item.get("team") or "", item.get("owner_name") or "", item.get("created_by_name") or "",
+            item.get("member_count") or 0, item.get("contact_count") or 0, item.get("lead_count") or 0,
+            (item.get("outcome_primary") or "") + " · " + (item.get("outcome_secondary") or ""),
+            item.get("salesforce_status") or "", item.get("cadence_status") or "",
+            item.get("created_at") or "",
+        ])
     return StreamingResponse(iter([output.getvalue()]), media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=campaign-manager-report-" + result["range"] + ".csv"})
 @router.get("/api/integrations/outlook/status")
