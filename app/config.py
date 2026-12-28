@@ -10,7 +10,10 @@ class Settings(BaseSettings):
     token_encryption_key: str = ""
     database_url: str = "sqlite:///./data/campaign_manager.db"
     app_timezone: str = "Asia/Kolkata"
+    # Maximum recipients validated/sent in one operational batch.
     max_campaign_contacts: int = 50
+    # Total saved audience capacity across repeated account-first additions.
+    max_campaign_audience_contacts: int = 10000
     engagement_lookback_days: int = 90
     salesforce_client_id: str = ""
     salesforce_client_secret: str = ""
