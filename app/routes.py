@@ -50,7 +50,7 @@ class CampaignUpdate(BaseModel):
     lookback_days: int | None = Field(default=None, ge=1, le=3650)
     filters: dict | None = None
     salesforce_fields: dict | None = None
-    contact_ids: list[str] | None = Field(default=None, min_length=1, max_length=10000)
+    contact_ids: list[str] | None = Field(default=None, min_length=1, max_length=50)
     status: Literal["DRAFT", "READY", "ARCHIVED"] | None = None
 
 class CampaignAddContacts(BaseModel):
