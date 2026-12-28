@@ -1448,7 +1448,7 @@ async def add_contacts_to_campaign(campaign_id: str, body: CampaignAddContacts, 
             "campaign_id": campaign.id,
             "added_count": 0,
             "already_present_count": len(already_present),
-            "total_contacts": len(campaign.contacts),
+            "total_contacts": len(current_ids),
             "message": "All selected contacts are already part of this campaign.",
         }
     if len(campaign.contacts) + len(new_ids) > settings.max_campaign_audience_contacts:
@@ -1499,7 +1499,7 @@ async def add_contacts_to_campaign(campaign_id: str, body: CampaignAddContacts, 
         "campaign_id": campaign.id,
         "added_count": len(eligible),
         "already_present_count": len(already_present),
-        "total_contacts": len(campaign.contacts),
+        "total_contacts": len(current_ids) + len(eligible),
         "added_contact_ids": [item["salesforce_contact_id"] for item in eligible],
     }
 
