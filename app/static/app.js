@@ -1347,6 +1347,113 @@ function renderBreakdown(rootId,items,key,title){
   row.append(label,track,count);root.appendChild(row);
  }
 }
+let campaignPerformanceRows = [];
+
+function appendPerformanceCell(row, value, className) {
+  const cell = document.createElement("td");
+  if (className) cell.className = className;
+  cell.textContent = value === undefined || value === null || value === "" ? "—" : String(value);
+  row.appendChild(cell);
+  return cell;
+}
+
+function renderCampaignPerformance() {
+  const root = byId("report-campaigns");
+  if (!root) return;
+  const query = (byId("report-campaign-search")?.value || "").trim().toLowerCase();
+  const visible = campaignPerformanceRows.filter(item => [
+    item.name, item.source, item.team, item.channel, item.owner_name, item.created_by_name
+  ].some(value => String(value || "").toLowerCase().includes(query)));
+  const counter = byId("report-campaign-count");
+  if (counter) counter.textContent = visible.length + " of " + campaignPerformanceRows.length + " campaigns";
+  root.replaceChildren();
+
+  if (!visible.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 9;
+    cell.className = "empty";
+    cell.textContent = campaignPerformanceRows.length ? "No campaigns match this search." : "No Campaign Manager or Salesforce campaigns were found.";
+    row.appendChild(cell);
+    root.appendChild(row);
+    return;
+  }
+
+  for (const item of visible) {
+    const row = document.createElement("tr");
+    const campaignCell = document.createElement("td");
+    campaignCell.className = "campaign-report-name";
+    const campaignLink = document.createElement("a");
+    campaignLink.textContent = item.name || "Unnamed campaign";
+    if (item.local_campaign_id) {
+      campaignLink.href = "/campaigns/" + encodeURIComponent(item.local_campaign_id);
+    } else if (item.salesforce_url) {
+      campaignLink.href = item.salesforce_url;
+      campaignLink.target = "_blank";
+      campaignLink.rel = "noopener noreferrer";
+    } else {
+      campaignLink.removeAttribute("href");
+    }
+    campaignCell.appendChild(campaignLink);
+    const subtitle = document.createElement("small");
+    subtitle.textContent = item.channel === "EMAIL" ? "Email campaign"
+      : item.channel === "CALL" ? "Calling campaign"
+      : (item.channel || "Salesforce campaign");
+    campaignCell.appendChild(subtitle);
+    row.appendChild(campaignCell);
+
+    const sourceCell = appendPerformanceCell(row, item.source || "—");
+    const sourceBadge = document.createElement("span");
+    sourceBadge.className = "tag " + (item.source === "Salesforce" ? "tag-success" : "tag-neutral");
+    sourceBadge.textContent = item.source || "—";
+    sourceCell.textContent = "";
+    sourceCell.appendChild(sourceBadge);
+
+    appendPerformanceCell(row, item.team || "—");
+
+    const ownerCell = document.createElement("td");
+    const ownerName = document.createElement("strong");
+    ownerName.textContent = item.owner_name || item.created_by_name || "—";
+    ownerCell.appendChild(ownerName);
+    const ownerSub = document.createElement("small");
+    if (item.owner_email) ownerSub.textContent = item.owner_email;
+    else if (item.created_by_name && item.created_by_name !== item.owner_name) ownerSub.textContent = "Created by " + item.created_by_name;
+    else ownerSub.textContent = item.source === "Salesforce" ? "Salesforce owner" : "Campaign Manager owner";
+    ownerCell.appendChild(ownerSub);
+    row.appendChild(ownerCell);
+
+    const membersCell = document.createElement("td");
+    const memberTotal = document.createElement("strong");
+    memberTotal.textContent = String(item.member_count ?? item.contact_count ?? 0);
+    membersCell.appendChild(memberTotal);
+    const memberSub = document.createElement("small");
+    memberSub.textContent = (item.contact_count ?? 0) + " contacts · " + (item.lead_count ?? 0) + " leads";
+    membersCell.appendChild(memberSub);
+    row.appendChild(membersCell);
+
+    const outcomeCell = document.createElement("td");
+    const outcomePrimary = document.createElement("strong");
+    outcomePrimary.textContent = item.outcome_primary || "0 responses";
+    outcomeCell.appendChild(outcomePrimary);
+    const outcomeSub = document.createElement("small");
+    outcomeSub.textContent = item.outcome_secondary || "0 sent · No activity";
+    outcomeCell.appendChild(outcomeSub);
+    row.appendChild(outcomeCell);
+
+    const statusCell = document.createElement("td");
+    const statusBadge = document.createElement("span");
+    statusBadge.className = "tag " + (["completed","planned","active"].includes(String(item.salesforce_status || "").toLowerCase()) ? "tag-success" : "tag-neutral");
+    statusBadge.textContent = item.salesforce_status || "—";
+    statusCell.appendChild(statusBadge);
+    row.appendChild(statusCell);
+
+    appendPerformanceCell(row, item.cadence_status || "—");
+    const created = item.created_at ? new Date(item.created_at) : null;
+    appendPerformanceCell(row, created && !Number.isNaN(created.getTime()) ? created.toLocaleDateString("en-GB") : "—");
+    root.appendChild(row);
+  }
+}
+
 async function loadReports(){
  const root=byId("report-campaigns");if(!root)return;
  const period=byId("report-period")?.value||"30d";
@@ -1371,15 +1478,14 @@ async function loadReports(){
   setReportMetric("r-cadence-accepted","Accepted: "+(s.cadence_accepted||0));
   if(byId("report-updated"))byId("report-updated").textContent="Updated "+new Date().toLocaleTimeString();
   if(byId("report-export"))byId("report-export").href="/api/reports/export.csv?period="+encodeURIComponent(period);
-  root.replaceChildren();
-  for(const item of data.campaigns||[]){
-   const row=document.createElement("tr");
-   const nameCell=addReportCell(row,item.name);
-   const link=document.createElement("a");link.href="/campaigns/"+encodeURIComponent(item.id);link.textContent=item.name;nameCell.textContent="";nameCell.appendChild(link);
-   for(const value of [item.channel,item.status,item.contact_count,item.account_count,item.email_accepted,item.email_failed,item.call_completed,item.cadence_status||"—"])addReportCell(row,value);
-   root.appendChild(row);
+  campaignPerformanceRows = data.campaign_performance || data.campaigns || [];
+  renderCampaignPerformance();
+  if(byId("report-salesforce-error")) {
+    const error = data.salesforce_campaign_error;
+    byId("report-salesforce-error").textContent = error
+      ? "Existing Salesforce campaigns could not be loaded: " + error
+      : "";
   }
-  if(!(data.campaigns||[]).length)root.innerHTML='<tr><td colspan="9" class="empty">No campaigns in this reporting range.</td></tr>';
   renderReportTimeline(data.timeline||[]);
   renderBreakdown("report-providers",data.providers||[],"provider");
   renderBreakdown("report-event-types",data.event_types||[],"event_type");
@@ -1398,9 +1504,13 @@ async function loadReports(){
    runs.appendChild(row);
   }
   if(!(data.cadence_runs||[]).length)runs.innerHTML='<tr><td colspan="7" class="empty">No cadence runs in this period.</td></tr>';
- }catch(error){root.innerHTML="";const row=document.createElement("tr"),cell=document.createElement("td");cell.colSpan=9;cell.className="empty";cell.textContent=error.message;row.appendChild(cell);root.appendChild(row);}
- finally{if(button){button.disabled=false;button.textContent="Refresh analytics";}}
+ }catch(error){
+  campaignPerformanceRows=[];
+  renderCampaignPerformance();
+  if(byId("report-salesforce-error"))byId("report-salesforce-error").textContent=error.message;
+ }finally{if(button){button.disabled=false;button.textContent="Refresh analytics";}}
 }
+byId("report-campaign-search")?.addEventListener("input",renderCampaignPerformance);
 function addReportCell(row,value){const cell=document.createElement("td");cell.textContent=value??"—";row.appendChild(cell);return cell;}
 byId("refresh-reports")?.addEventListener("click",loadReports);
 byId("report-period")?.addEventListener("change",loadReports);
