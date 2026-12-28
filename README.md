@@ -11,6 +11,7 @@ Implemented:
 - Salesforce OAuth Web Server flow with PKCE and per-user Salesforce REST access; tokens encrypted at rest.
 - Salesforce Account-first discovery with custom mappings for Industry, optional Industry Group, Team and Campaign Type, Country, State, Time Zone and HQ Region; multi-value filters, dynamic picklist suggestions, account sorting, visible contact counts and Salesforce continuation cursors.
 - Contact search, account-first selection, top-10 non-engaged preselection, manual selection, and contact add/remove on existing campaigns.
+- Existing campaigns reuse the same account-first discovery workflow to append new Salesforce contacts; duplicates are skipped and saved contact delivery/activity history is preserved. Campaign audiences can grow up to `MAX_CAMPAIGN_AUDIENCE_CONTACTS` (default 10,000), while email, calling and cadence processing remains limited to 50 contacts per batch.
 - Shared engagement calculation using TaskSubtype and EmailMessageRelation; Campaign Manager's own Outlook send Tasks do not suppress the next cadence follow-up.
 - Fail-closed email/call eligibility and 50-contact batches. Eligibility is revalidated before send and Orum export.
 - Claude prompt-to-filter parsing. Claude returns validated values only; SOQL is generated server-side.
