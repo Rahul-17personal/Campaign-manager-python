@@ -82,6 +82,8 @@ async def add_campaign_contacts_page(campaign_id: str, request: Request, db: Ses
         raise HTTPException(404, "Campaign not found.")
     if campaign.status == "ARCHIVED":
         raise HTTPException(409, "Restore this campaign before adding contacts.")
+    if campaign.cadence and campaign.cadence.status in {"ACTIVE", "RUNNING"}:
+        raise HTTPException(409, "Pause the active email cadence before adding contacts.")
     return templates.TemplateResponse(
         request=request,
         name="dashboard.html",
