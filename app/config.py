@@ -12,8 +12,8 @@ class Settings(BaseSettings):
     app_timezone: str = "Asia/Kolkata"
     # Maximum recipients validated/sent in one operational batch.
     max_campaign_contacts: int = 50
-    # Total saved audience capacity across repeated account-first additions.
-    max_campaign_audience_contacts: int = 10000
+    # Total saved audience per campaign, including existing contacts.
+    max_campaign_audience_contacts: int = 50
     engagement_lookback_days: int = 90
     salesforce_client_id: str = ""
     salesforce_client_secret: str = ""
@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     sf_account_industry_field: str = "Industry"
     sf_account_industry_group_field: str = ""
     sf_account_team_field: str = ""
+    sf_campaign_team_field: str = ""
     sf_account_campaign_type_field: str = ""
     sf_account_country_field: str = "Country__c"
     sf_account_state_field: str = "State__c"
