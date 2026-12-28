@@ -171,7 +171,12 @@ async def execute_cadence_run(cadence_id: str, run_id: str) -> dict:
             db.commit()
             return {"status": "failed"}
 
-        contacts = list(campaign.contacts)
+        all_contacts = list(campaign.contacts)
+        # Scheduled runs also operate in bounded 50-contact batches. Later runs
+        # pick up the next unprocessed audience segment.
+        contacts = [contact for contact in all_contacts
+                    if contact.email_status not in {"ACCEPTED", "UNKNOWN", "SENDING", "SKIPPED"}]
+        contacts = contacts[:settings.max_campaign_contacts]
         email_config = cadence.email_config or {}
         subject_template = str(_email_config_value(email_config, "subject", "") or "")
         html_template = str(_email_config_value(email_config, "html", "") or "")
@@ -184,10 +189,22 @@ async def execute_cadence_run(cadence_id: str, run_id: str) -> dict:
                 raise RuntimeError("Stored cadence attachment configuration is invalid.")
             attachment_payload.append({"Name": item["name"], "ContentBytes": item["contentBytes"]})
 
-        if campaign.channel != "EMAIL" or not contacts or len(contacts) > settings.max_campaign_contacts:
-            raise RuntimeError("A cadence requires an email campaign containing between 1 and 50 contacts.")
-        if any(contact.email_status in {"UNKNOWN", "SENDING"} for contact in contacts):
+        if campaign.channel != "EMAIL" or not all_contacts or len(all_contacts) > settings.max_campaign_audience_contacts:
+            raise RuntimeError("A cadence requires an email campaign within the configured audience capacity.")
+        if any(contact.email_status in {"UNKNOWN", "SENDING"} for contact in all_contacts):
             raise RuntimeError("This campaign contains UNKNOWN/SENDING email outcomes. Reconcile delivery from Outlook Sent Items before resuming its cadence.")
+
+        if not contacts:
+            cadence.status = "COMPLETED"
+            cadence.next_run_at = None
+            cadence.last_run_at = utcnow()
+            cadence.last_run_status = "COMPLETED"
+            cadence.lease_owner = None
+            cadence.lease_expires_at = None
+            run.status = "COMPLETED"
+            run.finished_at = utcnow()
+            db.commit()
+            return {"status": "completed", "accepted_count": 0}
 
         flow_identity = await verify_power_automate()
         sf = SalesforceClient(user, db)
@@ -318,11 +335,15 @@ async def execute_cadence_run(cadence_id: str, run_id: str) -> dict:
         finished = utcnow()
         next_run_count = cadence.run_count + 1
         paused_uncertain = unknown_count > 0
+        remaining_pending = any(
+            contact.email_status not in {"ACCEPTED", "UNKNOWN", "SENDING", "SKIPPED"}
+            for contact in campaign.contacts
+        )
         if paused_uncertain:
             next_status = "PAUSED"
             next_run_at = None
             cadence.last_run_error = "At least one email has uncertain delivery. Check Outlook Sent Items and reconcile UNKNOWN contacts before resuming."
-        elif next_run_count >= cadence.max_runs:
+        elif not remaining_pending or next_run_count >= cadence.max_runs:
             next_status = "COMPLETED"
             next_run_at = None
             cadence.last_run_error = run.error
