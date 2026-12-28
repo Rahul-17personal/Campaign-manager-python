@@ -176,6 +176,8 @@ async def execute_cadence_run(cadence_id: str, run_id: str) -> dict:
         # pick up the next unprocessed audience segment.
         contacts = [contact for contact in all_contacts
                     if contact.email_status not in {"ACCEPTED", "UNKNOWN", "SENDING", "SKIPPED"}]
+        # Process untouched audience members before retrying prior failures.
+        contacts.sort(key=lambda contact: contact.email_status == "FAILED")
         contacts = contacts[:settings.max_campaign_contacts]
         email_config = cadence.email_config or {}
         subject_template = str(_email_config_value(email_config, "subject", "") or "")
