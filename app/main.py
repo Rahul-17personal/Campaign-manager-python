@@ -1,6 +1,6 @@
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request, Depends
+from fastapi import FastAPI, Request, Depends, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -69,6 +69,32 @@ async def campaign_page(campaign_id: str, request: Request, db: Session = Depend
     user = current_user(request, db)
     return templates.TemplateResponse(request=request, name="campaign.html",
                                       context={"user": user, "settings": settings, "campaign_id": campaign_id})
+
+
+@app.get("/campaigns/{campaign_id}/add-contacts", response_class=HTMLResponse)
+async def add_campaign_contacts_page(campaign_id: str, request: Request, db: Session = Depends(get_db)):
+    user = current_user(request, db)
+    if not user:
+        return RedirectResponse("/", status_code=303)
+    from app.models import Campaign
+    campaign = db.query(Campaign).filter_by(id=campaign_id, user_id=user.id).one_or_none()
+    if campaign is None:
+        raise HTTPException(404, "Campaign not found.")
+    if campaign.status == "ARCHIVED":
+        raise HTTPException(409, "Restore this campaign before adding contacts.")
+    return templates.TemplateResponse(
+        request=request,
+        name="dashboard.html",
+        context={
+            "user": user,
+            "settings": settings,
+            "add_to_campaign": True,
+            "existing_campaign_id": campaign.id,
+            "existing_campaign_name": campaign.name,
+            "existing_campaign_channel": campaign.channel,
+            "existing_campaign_contact_ids": [item.salesforce_contact_id for item in campaign.contacts],
+        },
+    )
 
 
 @app.get("/reports", response_class=HTMLResponse)
