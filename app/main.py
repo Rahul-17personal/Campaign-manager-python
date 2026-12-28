@@ -95,6 +95,7 @@ async def add_campaign_contacts_page(campaign_id: str, request: Request, db: Ses
             "existing_campaign_name": campaign.name,
             "existing_campaign_channel": campaign.channel,
             "existing_campaign_contact_ids": [item.salesforce_contact_id for item in campaign.contacts],
+            "existing_campaign_max_contacts": settings.max_campaign_audience_contacts,
         },
     )
 
