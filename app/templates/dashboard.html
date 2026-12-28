@@ -35,10 +35,10 @@
 </aside>
 
 {% else %}
-<div class="workspace-breadcrumb"><span>Workspace</span><b>/</b><strong>Discover contacts</strong><span class="breadcrumb-spacer"></span><span class="connected-label"><i></i> Salesforce connected</span></div>
+<div class="workspace-breadcrumb"><span>Workspace</span><b>/</b>{% if add_to_campaign %}<a href="/campaigns/{{ existing_campaign_id }}"> {{ existing_campaign_name }}</a><b>/</b><strong>Add contacts</strong>{% else %}<strong>Discover contacts</strong>{% endif %}<span class="breadcrumb-spacer"></span><span class="connected-label"><i></i> Salesforce connected</span></div>
 
 <section class="discover-hero">
-  <div><div class="discover-kicker">CAMPAIGN INTELLIGENCE</div><h1>Discover your next customers</h1><p>Find the right accounts and contacts, backed by real Salesforce engagement data.</p></div>
+  <div><div class="discover-kicker">{% if add_to_campaign %}EXISTING CAMPAIGN · {{ existing_campaign_channel }}{% else %}CAMPAIGN INTELLIGENCE{% endif %}</div><h1>{% if add_to_campaign %}Find more accounts and contacts{% else %}Discover your next customers{% endif %}</h1><p>{% if add_to_campaign %}Use the same account-first Salesforce discovery workflow to add eligible contacts to <strong>{{ existing_campaign_name }}</strong>. Existing contacts and their activity history will be preserved.{% else %}Find the right accounts and contacts, backed by real Salesforce engagement data.{% endif %}</p></div>
   <div class="step-track"><span class="step-pill active"><b>01</b> Audience</span><i></i><span class="step-pill" id="step-accounts"><b>02</b> Accounts</span><i></i><span class="step-pill" id="step-contacts"><b>03</b> Contacts</span></div>
 </section>
 
@@ -171,6 +171,20 @@
     <footer class="selection-footer"><span id="contact-selection-summary">0 contacts selected · Maximum 50 per campaign</span><button class="soft-button" id="load-more-contacts" type="button" hidden>Load more contacts</button></footer>
   </section>
 
+  {% if add_to_campaign %}
+  <section class="save-campaign-panel" id="add-existing-campaign-panel">
+    <header class="section-heading">
+      <div><div class="section-kicker">STEP 04 · UPDATE EXISTING CAMPAIGN</div><h2>Add selected contacts</h2><p>Contacts are revalidated against {{ existing_campaign_channel }} eligibility before being appended. Existing campaign contacts, delivery states and activity history are not replaced.</p></div>
+      <span class="batch-count" id="batch-count">0 / 50</span>
+    </header>
+    <input type="hidden" id="campaign-channel" value="{{ existing_campaign_channel }}">
+    <div class="save-campaign-footer">
+      <span id="campaign-message" class="message" role="status">Select up to 50 new eligible contacts, then add them together.</span>
+      <button class="primary-action" id="add-selected-contacts" type="button" disabled>Add selected contacts <b>→</b></button>
+    </div>
+    <p><a class="text-button" href="/campaigns/{{ existing_campaign_id }}">← Return to {{ existing_campaign_name }}</a></p>
+  </section>
+  {% else %}
   <section class="save-campaign-panel">
     <header class="section-heading">
       <div><div class="section-kicker">▤ STEP 04 · SAVE CAMPAIGN</div><h2>Save your campaign</h2><p>Each personalised email batch is limited to 50 eligible contacts.</p></div>
@@ -202,14 +216,24 @@
     </div>
     <div class="save-campaign-footer"><span id="campaign-message" class="message" role="status"></span><button class="primary-action" id="create-campaign" type="button" disabled>Save campaign <b>→</b></button></div>
   </section>
+  {% endif %}
 </section>
 
+{% if not add_to_campaign %}
 <section class="recent-campaigns-strip" id="campaigns">
   <div><div class="section-kicker">YOUR WORK</div><h2>Recent campaigns</h2><p>Continue to your saved email or calling campaigns.</p></div>
   <div><a class="soft-button" href="/campaigns">Email campaigns</a><a class="soft-button" href="/calling-campaigns">Calling campaigns</a><button class="soft-button" id="refresh-campaigns" type="button">↻ Refresh recent campaigns</button></div>
   <div id="saved-campaigns" class="recent-campaign-preview"></div>
 </section>
+{% endif %}
 
 
+{% if add_to_campaign %}
+<script>
+  window.EXISTING_CAMPAIGN_ID = {{ existing_campaign_id|tojson }};
+  window.EXISTING_CAMPAIGN_CHANNEL = {{ existing_campaign_channel|tojson }};
+  window.EXISTING_CAMPAIGN_CONTACT_IDS = {{ existing_campaign_contact_ids|tojson }};
+</script>
+{% endif %}
 {% endif %}
 {% endblock %}
