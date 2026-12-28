@@ -34,9 +34,16 @@
     <div id="report-event-types" class="breakdown-list"><div class="empty-block">No event types.</div></div>
   </section>
 </div>
-<section class="panel">
-  <div class="panel-heading"><div><div class="eyebrow">CAMPAIGN PERFORMANCE</div><h2>Campaign breakdown</h2><p>Compare audience size, delivery outcomes, calls and cadence execution.</p></div></div>
-  <div class="table-wrap"><table><thead><tr><th>Campaign</th><th>Channel</th><th>Status</th><th>Contacts</th><th>Accounts</th><th>Emails accepted</th><th>Failed</th><th>Calls completed</th><th>Cadence</th></tr></thead><tbody id="report-campaigns"><tr><td colspan="9" class="empty">Loading campaigns…</td></tr></tbody></table></div>
+<section class="panel campaign-performance-panel">
+  <div class="panel-heading campaign-performance-heading">
+    <div><div class="eyebrow">CAMPAIGN PERFORMANCE</div><h2>Campaign performance</h2><p>Campaigns created in Campaign Manager and existing campaigns available in Salesforce.</p><small id="report-campaign-count" class="muted">Loading campaigns…</small></div>
+    <label class="campaign-performance-search"><span class="sr-only">Search campaigns</span><input id="report-campaign-search" type="search" placeholder="⌕  Search campaign, team or channel"></label>
+  </div>
+  <div id="report-salesforce-error" class="message" role="status"></div>
+  <div class="table-wrap campaign-performance-table-wrap"><table class="campaign-performance-table">
+    <thead><tr><th>Campaign</th><th>Source</th><th>Team</th><th>Owner / Created by</th><th>Members</th><th>Email / Call outcome</th><th>Salesforce status</th><th>Cadence</th><th>Created</th></tr></thead>
+    <tbody id="report-campaigns"><tr><td colspan="9" class="empty">Loading campaigns…</td></tr></tbody>
+  </table></div>
 </section>
 <div class="report-grid">
   <section class="panel">
