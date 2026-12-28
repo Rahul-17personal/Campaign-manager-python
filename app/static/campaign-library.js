@@ -532,7 +532,7 @@
           attachments: encoded
         })
       });
-      showComposerNotice("Outlook accepted " + (result.accepted_count || 0) + " · Failed " + (result.failed_count || 0) + " · Uncertain " + (result.unknown_count || 0) + ". Salesforce Task logging is included in the send result.");
+      showComposerNotice("Outlook accepted " + (result.accepted_count || 0) + " · Failed " + (result.failed_count || 0) + " · Uncertain " + (result.unknown_count || 0) + " · Remaining retryable " + (result.remaining_retryable_count || 0) + ". Each click processes up to 50 contacts. Salesforce Task logging is included in the send result.");
       activeCampaign = await api("/api/campaigns/" + encodeURIComponent(activeCampaignId));
       renderRecipients();
       await loadCampaigns();
