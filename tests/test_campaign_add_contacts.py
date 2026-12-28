@@ -126,3 +126,39 @@ def test_add_contacts_returns_without_revalidating_when_all_are_existing(monkeyp
     assert result["total_contacts"] == 1
     assert db.added == []
     assert db.committed is False
+
+
+def test_add_contacts_cannot_grow_campaign_beyond_50_total(monkeypatch):
+    from fastapi import HTTPException
+
+    existing_ids = [f"003{number:012d}" for number in range(50)]
+    campaign = SimpleNamespace(
+        id="campaign-1",
+        user_id=42,
+        status="READY",
+        cadence=None,
+        channel="EMAIL",
+        lookback_days=90,
+        filters={},
+        contacts=[SimpleNamespace(salesforce_contact_id=item) for item in existing_ids],
+    )
+    db = FakeDB(campaign)
+    monkeypatch.setattr(routes, "require_user", lambda request, session: SimpleNamespace(id=42))
+    monkeypatch.setattr(routes.settings, "max_campaign_audience_contacts", 50)
+
+    async def should_not_validate(*args, **kwargs):
+        raise AssertionError("A full campaign must be rejected before Salesforce validation.")
+
+    monkeypatch.setattr(routes, "validate_contacts", should_not_validate)
+    body = routes.CampaignAddContacts(contact_ids=["003999999999999"])
+
+    try:
+        asyncio.run(
+            routes.add_contacts_to_campaign(
+                "campaign-1", body, request=object(), db=db
+            )
+        )
+        assert False, "The campaign audience must not exceed 50 contacts."
+    except HTTPException as exc:
+        assert exc.status_code == 409
+        assert "50" in exc.detail
