@@ -680,3 +680,25 @@ body.modal-open{overflow:hidden}
 .campaign-detail-row dd{margin:0;font-size:11px;font-weight:650;color:#34425a;overflow-wrap:anywhere}
 .campaign-account-details{margin-top:18px}
 @media(max-width:900px){.campaign-details-grid{grid-template-columns:1fr}}
+
+
+/* Combined Campaign Manager + native Salesforce campaign performance register */
+.campaign-performance-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;flex-wrap:wrap}
+.campaign-performance-heading>div{min-width:240px}
+.campaign-performance-search{display:block;width:min(340px,100%)}
+.campaign-performance-search input{width:100%;height:38px;padding:0 13px;border:1px solid #e2e7ef;border-radius:9px;background:#fff;color:#34425a;font:inherit;font-size:12px;outline:none}
+.campaign-performance-search input:focus{border-color:#7185ec;box-shadow:0 0 0 3px #7185ec18}
+.campaign-performance-table-wrap{max-height:650px}
+.campaign-performance-table{min-width:1120px}
+.campaign-performance-table th{white-space:nowrap;padding:12px 13px}
+.campaign-performance-table td{vertical-align:middle;min-width:92px}
+.campaign-performance-table td:first-child{min-width:150px}
+.campaign-performance-table td strong{display:block;font-size:12px;color:#28354b}
+.campaign-performance-table td small{display:block;margin-top:4px;color:#8a96a8;font-size:10px;line-height:1.4}
+.campaign-performance-table .campaign-report-name a{font-weight:750;color:#273650;text-decoration:none}
+.campaign-performance-table .campaign-report-name a:hover{text-decoration:underline;color:#4b65df}
+.campaign-performance-table .tag-success{background:#eaf6ef;color:#27835e}
+.campaign-performance-table .tag-neutral{background:#f1f3f7;color:#758196}
+#report-salesforce-error:not(:empty){display:block;margin:0 0 12px;color:#a34d3f}
+.campaign-performance-table .empty{padding:28px;text-align:center}
+@media(max-width:760px){.campaign-performance-heading{align-items:stretch}.campaign-performance-search{width:100%}.campaign-performance-table-wrap{margin:0 -4px}}
