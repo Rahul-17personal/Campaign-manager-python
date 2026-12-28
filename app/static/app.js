@@ -721,7 +721,8 @@ function updateSelectionCounts() {
   if (byId("contact-count")) byId("contact-count").textContent =
     contactSearchCompleted ? total.toLocaleString() + " contacts" : (selectedAccountIds.size ? "Ready to load" : "0 contacts");
   if (byId("selected-count")) byId("selected-count").textContent = count + " selected";
-  if (byId("contact-selection-summary")) byId("contact-selection-summary").textContent = count + " contacts selected · Maximum 50 per " + (window.EXISTING_CAMPAIGN_ID ? "addition" : "campaign");
+  const additionCapacity = window.EXISTING_CAMPAIGN_ID ? Math.max(0, Number(window.EXISTING_CAMPAIGN_MAX_CONTACTS || 50) - existingCampaignContactIds.size) : 50;
+  if (byId("contact-selection-summary")) byId("contact-selection-summary").textContent = count + " selected · " + (window.EXISTING_CAMPAIGN_ID ? additionCapacity + " slots available · 50 contacts maximum per campaign" : "50 contacts maximum per campaign");
   if (byId("batch-count")) byId("batch-count").textContent = count + " / 50";
   if (byId("contact-results-summary")) byId("contact-results-summary").textContent =
     contactSearchCompleted
@@ -731,7 +732,7 @@ function updateSelectionCounts() {
   if (byId("eligibility-lookback")) byId("eligibility-lookback").textContent = String(Number(byId("lookback-days")?.value || 90));
   if (byId("add-selected-contacts")) {
     const eligibility = eligibilityResults[currentChannel()];
-    byId("add-selected-contacts").disabled = !window.EXISTING_CAMPAIGN_ID || count === 0 || count > 50
+    byId("add-selected-contacts").disabled = !window.EXISTING_CAMPAIGN_ID || count === 0 || count > Math.max(0, Number(window.EXISTING_CAMPAIGN_MAX_CONTACTS || 50) - existingCampaignContactIds.size)
       || !eligibility || eligibility.channel !== currentChannel() || eligibility.eligible_count !== count;
   }
   if (byId("create-campaign")) {
@@ -751,7 +752,8 @@ function updateSelectionCounts() {
   document.querySelectorAll("#contact-rows input[type=checkbox]").forEach((box) => {
     const contactId = box.closest("tr")?.dataset.contactId;
     const alreadyInCampaign = Boolean(contactId && existingCampaignContactIds.has(contactId));
-    if (!box.checked) box.disabled = alreadyInCampaign || count >= 50;
+    const selectionLimit = window.EXISTING_CAMPAIGN_ID ? Math.max(0, Number(window.EXISTING_CAMPAIGN_MAX_CONTACTS || 50) - existingCampaignContactIds.size) : 50;
+    if (!box.checked) box.disabled = alreadyInCampaign || count >= selectionLimit;
   });
   const email = eligibilityResults.EMAIL;
   const call = eligibilityResults.CALL;
@@ -790,7 +792,8 @@ function renderContact(contact) {
   box.type = "checkbox";
   const alreadyInCampaign = existingCampaignContactIds.has(contact.id);
   box.checked = selectedContactIds.has(contact.id);
-  box.disabled = alreadyInCampaign || (selectedContactIds.size >= 50 && !box.checked);
+  const selectionLimit = window.EXISTING_CAMPAIGN_ID ? Math.max(0, Number(window.EXISTING_CAMPAIGN_MAX_CONTACTS || 50) - existingCampaignContactIds.size) : 50;
+  box.disabled = alreadyInCampaign || (selectedContactIds.size >= selectionLimit && !box.checked);
   box.setAttribute("aria-label", "Select " + (contact.name || "contact"));
   box.addEventListener("change", () => {
     contactSelectionTouched = true;
@@ -914,7 +917,7 @@ async function loadContacts(next = false) {
     loadedContacts = [...byIdMap.values()];
     if (!next) {
       selectedContactIds.clear();
-      loadedContacts.filter((contact) => !contact.engaged && !existingCampaignContactIds.has(contact.id)).slice(0, 10)
+      loadedContacts.filter((contact) => !contact.engaged && !existingCampaignContactIds.has(contact.id)).slice(0, window.EXISTING_CAMPAIGN_ID ? Math.min(10, Math.max(0, Number(window.EXISTING_CAMPAIGN_MAX_CONTACTS || 50) - existingCampaignContactIds.size)) : 10)
         .forEach((contact) => selectedContactIds.add(contact.id));
     }
     contactCursor = data.next_records_url || null;
@@ -950,7 +953,7 @@ async function completeAutomaticContactSelection() {
   const runId = ++contactAutoSelectionRun;
   const getDefaultIds = () => loadedContacts
     .filter(contact => !contact.engaged && !existingCampaignContactIds.has(contact.id))
-    .slice(0, 10)
+    .slice(0, window.EXISTING_CAMPAIGN_ID ? Math.min(10, Math.max(0, Number(window.EXISTING_CAMPAIGN_MAX_CONTACTS || 50) - existingCampaignContactIds.size)) : 10)
     .map(contact => contact.id);
   let defaultIds = getDefaultIds();
 
@@ -1101,7 +1104,8 @@ byId("select-all-contacts")?.addEventListener("change", (event) => {
   autoSelectedInitialContacts = true;
   const visible = loadedContacts.filter(contactMatchesFilter);
   for (const contact of visible) {
-    if (event.target.checked && !existingCampaignContactIds.has(contact.id) && selectedContactIds.size < 50) selectedContactIds.add(contact.id);
+    const selectionLimit = window.EXISTING_CAMPAIGN_ID ? Math.max(0, Number(window.EXISTING_CAMPAIGN_MAX_CONTACTS || 50) - existingCampaignContactIds.size) : 50;
+    if (event.target.checked && !existingCampaignContactIds.has(contact.id) && selectedContactIds.size < selectionLimit) selectedContactIds.add(contact.id);
     else if (!event.target.checked) selectedContactIds.delete(contact.id);
   }
   eligibilityResults = {EMAIL: null, CALL: null};
@@ -1248,8 +1252,9 @@ async function addSelectedContactsToExistingCampaign() {
   if (!campaignId || !button) return;
   const ids = selectedContactList();
   const channel = currentChannel();
-  if (!ids.length || ids.length > 50) {
-    setMessage("campaign-message", "Select between 1 and 50 new contacts for this addition.", true);
+  const remainingSlots = Math.max(0, Number(window.EXISTING_CAMPAIGN_MAX_CONTACTS || 50) - existingCampaignContactIds.size);
+  if (!ids.length || ids.length > remainingSlots) {
+    setMessage("campaign-message", "Select between 1 and " + remainingSlots + " new contacts. Campaigns are limited to 50 contacts in total.", true);
     return;
   }
   const eligibility = eligibilityResults[channel];
