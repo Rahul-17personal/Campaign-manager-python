@@ -50,8 +50,13 @@ class CampaignUpdate(BaseModel):
     lookback_days: int | None = Field(default=None, ge=1, le=3650)
     filters: dict | None = None
     salesforce_fields: dict | None = None
-    contact_ids: list[str] | None = Field(default=None, min_length=1, max_length=50)
+    contact_ids: list[str] | None = Field(default=None, min_length=1, max_length=10000)
     status: Literal["DRAFT", "READY", "ARCHIVED"] | None = None
+
+class CampaignAddContacts(BaseModel):
+    contact_ids: list[str] = Field(min_length=1, max_length=50)
+    lookback_days: int = Field(default=90, ge=1, le=3650)
+    filters: dict = Field(default_factory=dict)
 
 class CadenceCreate(BaseModel):
     frequency: Literal["DAILY", "WEEKLY"]
@@ -840,8 +845,8 @@ async def send_campaign(campaign_id: str, body: EmailSend, request: Request, db:
         raise HTTPException(409, "Pause or cancel the scheduled cadence before starting a manual Outlook batch.")
     if campaign.channel != "EMAIL":
         raise HTTPException(409, "Email sending is disabled for calling campaigns.")
-    if not campaign.contacts or len(campaign.contacts) > settings.max_campaign_contacts:
-        raise HTTPException(409, "A personalized email batch must contain between 1 and 50 contacts.")
+    if not campaign.contacts:
+        raise HTTPException(409, "Add at least one contact to this campaign before sending.")
     safe_html = sanitize_email_html(body.html)
     if not safe_html:
         raise HTTPException(422, "The email body is empty after removing unsupported HTML.")
@@ -861,6 +866,8 @@ async def send_campaign(campaign_id: str, body: EmailSend, request: Request, db:
     except Exception as exc:
         raise HTTPException(409, "Outlook connection verification failed: " + str(exc))
     retryable = [contact for contact in campaign.contacts if contact.email_status not in {"ACCEPTED", "UNKNOWN", "SENDING", "SKIPPED"}]
+    # A campaign may contain a larger audience; each manual send operation is one batch.
+    retryable = retryable[:settings.max_campaign_contacts]
     if not retryable:
         return {"accepted_count": 0, "failed_count": 0, "unknown_count": sum(1 for item in campaign.contacts if item.email_status == "UNKNOWN"), "message": "There are no unsent or retryable contacts in this campaign."}
     try:
@@ -962,7 +969,7 @@ async def send_campaign(campaign_id: str, body: EmailSend, request: Request, db:
             results.append({"contact_id": saved.salesforce_contact_id, "email": contact["email"], "status": status, "message": str(exc)[:1000]})
     campaign.status = "COMPLETED" if all(item.email_status in {"ACCEPTED", "SKIPPED"} for item in campaign.contacts) else "READY"
     db.commit()
-    return {"campaign_id": campaign.id, "sender_email": flow_identity["sender_email"], "attempted_count": len(sendable), "accepted_count": accepted, "failed_count": failed, "skipped_count": len(excluded), "unknown_count": unknown, "salesforce_tasks_created_or_reused": synced_to_salesforce, "salesforce_activity_sync_failed": salesforce_sync_failed, "remaining_daily_limit": max(0, remaining_daily - accepted - unknown), "results": results, "message": "Outlook accepted messages are logged as Salesforce Tasks. Check Sent Items for final delivery status."}
+    return {"campaign_id": campaign.id, "sender_email": flow_identity["sender_email"], "attempted_count": len(sendable), "accepted_count": accepted, "failed_count": failed, "skipped_count": len(excluded), "unknown_count": unknown, "salesforce_tasks_created_or_reused": synced_to_salesforce, "salesforce_activity_sync_failed": salesforce_sync_failed, "remaining_daily_limit": max(0, remaining_daily - accepted - unknown), "remaining_retryable_count": sum(1 for item in campaign.contacts if item.email_status not in {"ACCEPTED", "UNKNOWN", "SENDING", "SKIPPED"}), "results": results, "message": "Outlook accepted messages are logged as Salesforce Tasks. Check Sent Items for final delivery status."}
 @router.post("/api/campaigns/{campaign_id}/sync-salesforce")
 async def sync_campaign(campaign_id: str, request: Request, db: Session = Depends(get_db)):
     user=require_user(request,db); campaign=db.query(Campaign).filter_by(id=campaign_id,user_id=user.id).one_or_none()
@@ -1007,10 +1014,13 @@ async def orum_export(campaign_id: str, request: Request, db: Session = Depends(
         raise HTTPException(404, "Campaign not found.")
     if campaign.channel != "CALL":
         raise HTTPException(409, "Only calling campaigns can be exported.")
-    if not campaign.contacts or len(campaign.contacts) > settings.max_campaign_contacts:
-        raise HTTPException(409, "An Orum batch must contain between 1 and 50 contacts.")
+    if not campaign.contacts:
+        raise HTTPException(409, "Add contacts to this calling campaign before exporting to Orum.")
+    call_batch = [item for item in campaign.contacts if item.call_status != "COMPLETED"][:settings.max_campaign_contacts]
+    if not call_batch:
+        raise HTTPException(409, "There are no remaining contacts to export to Orum.")
     try:
-        eligible, excluded = await validate_contacts(SalesforceClient(user, db), [item.salesforce_contact_id for item in campaign.contacts], "CALL", campaign.lookback_days)
+        eligible, excluded = await validate_contacts(SalesforceClient(user, db), [item.salesforce_contact_id for item in call_batch], "CALL", campaign.lookback_days)
     except Exception as exc:
         raise HTTPException(422, "Latest calling eligibility could not be verified: " + str(exc))
     if excluded:
@@ -1021,7 +1031,7 @@ async def orum_export(campaign_id: str, request: Request, db: Session = Depends(
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(["FirstName", "LastName", "Phone", "Email", "SalesforceContactId", "SalesforceAccountId", "SalesforceCampaignId", "CampaignManagerCampaignId"])
-    for saved in campaign.contacts:
+    for saved in call_batch:
         item = current[saved.salesforce_contact_id]
         writer.writerow([item.get("first_name") or "", item.get("last_name") or "", item.get("mobile_phone") or "", item.get("email") or "", saved.salesforce_contact_id, item.get("salesforce_account_id") or "", campaign.salesforce_campaign_id or "", campaign.id])
     return StreamingResponse(iter([output.getvalue()]), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=" + campaign.id + "-orum.csv"})
@@ -1415,6 +1425,84 @@ async def campaign_detail(campaign_id: str, request: Request, db: Session = Depe
         } for item in runs],
     }
 
+@router.post("/api/campaigns/{campaign_id}/contacts")
+async def add_contacts_to_campaign(campaign_id: str, body: CampaignAddContacts, request: Request, db: Session = Depends(get_db)):
+    user = require_user(request, db)
+    campaign = db.query(Campaign).filter_by(id=campaign_id, user_id=user.id).one_or_none()
+    if not campaign:
+        raise HTTPException(404, "Campaign not found.")
+    if campaign.status == "ARCHIVED":
+        raise HTTPException(409, "Restore this campaign before adding contacts.")
+    if campaign.cadence and campaign.cadence.status in {"ACTIVE", "RUNNING"}:
+        raise HTTPException(409, "Pause the active email cadence before adding contacts.")
+    if len(set(body.contact_ids)) != len(body.contact_ids):
+        raise HTTPException(422, "Duplicate Contact IDs were submitted. Remove duplicates and try again.")
+    if any(not re.fullmatch(r"[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?", item) for item in body.contact_ids):
+        raise HTTPException(422, "One or more Salesforce Contact IDs are invalid.")
+
+    current_ids = {item.salesforce_contact_id for item in campaign.contacts}
+    already_present = [item for item in body.contact_ids if item in current_ids]
+    new_ids = [item for item in body.contact_ids if item not in current_ids]
+    if not new_ids:
+        return {
+            "campaign_id": campaign.id,
+            "added_count": 0,
+            "already_present_count": len(already_present),
+            "total_contacts": len(campaign.contacts),
+            "message": "All selected contacts are already part of this campaign.",
+        }
+    if len(campaign.contacts) + len(new_ids) > settings.max_campaign_audience_contacts:
+        raise HTTPException(409, "This campaign has reached its configured audience capacity of " + str(settings.max_campaign_audience_contacts) + " contacts.")
+
+    sf = SalesforceClient(user, db)
+    eligible = []
+    excluded = []
+    for offset in range(0, len(new_ids), settings.max_campaign_contacts):
+        batch = new_ids[offset:offset + settings.max_campaign_contacts]
+        try:
+            batch_eligible, batch_excluded = await validate_contacts(sf, batch, campaign.channel, body.lookback_days)
+        except Exception as exc:
+            raise HTTPException(422, "Contact eligibility could not be revalidated: " + str(exc))
+        eligible.extend(batch_eligible)
+        excluded.extend(batch_excluded)
+    if excluded:
+        return JSONResponse(status_code=409, content={
+            "message": "Some selected contacts did not pass the campaign's latest eligibility checks. No contacts were added.",
+            "eligible": eligible,
+            "excluded": excluded,
+        })
+
+    for item in eligible:
+        db.add(CampaignContact(
+            campaign_id=campaign.id,
+            salesforce_contact_id=item["salesforce_contact_id"],
+            salesforce_account_id=item.get("salesforce_account_id"),
+            first_name=item.get("first_name"),
+            last_name=item.get("last_name"),
+            email=item.get("email"),
+            phone=item.get("phone"),
+            mobile_phone=item.get("mobile_phone"),
+            account_name=item.get("account_name"),
+            account_industry=item.get("account_industry"),
+        ))
+    campaign.lookback_days = body.lookback_days
+    campaign.filters = body.filters
+    campaign.updated_at = datetime.now(timezone.utc)
+    _audit(db, user, campaign, "CONTACTS_ADDED", {
+        "added_contact_ids": [item["salesforce_contact_id"] for item in eligible],
+        "already_present_count": len(already_present),
+        "lookback_days": body.lookback_days,
+        "filters": body.filters,
+    })
+    db.commit()
+    return {
+        "campaign_id": campaign.id,
+        "added_count": len(eligible),
+        "already_present_count": len(already_present),
+        "total_contacts": len(campaign.contacts),
+        "added_contact_ids": [item["salesforce_contact_id"] for item in eligible],
+    }
+
 @router.patch("/api/campaigns/{campaign_id}")
 async def update_campaign(campaign_id: str, body: CampaignUpdate, request: Request, db: Session = Depends(get_db)):
     user = require_user(request, db)
@@ -1426,9 +1514,11 @@ async def update_campaign(campaign_id: str, body: CampaignUpdate, request: Reque
     if body.name is None and body.lookback_days is None and body.filters is None and body.salesforce_fields is None and body.contact_ids is None and body.status is None:
         raise HTTPException(422, "Provide at least one campaign field to update.")
     if body.contact_ids is not None:
+        if len(body.contact_ids) > settings.max_campaign_audience_contacts:
+            raise HTTPException(422, "The selected audience exceeds the configured campaign capacity.")
         if len(set(body.contact_ids)) != len(body.contact_ids):
             raise HTTPException(422, "Duplicate Contact IDs are not allowed.")
-        if any(not __import__("re").fullmatch(r"[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?", item) for item in body.contact_ids):
+        if any(not re.fullmatch(r"[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?", item) for item in body.contact_ids):
             raise HTTPException(422, "One or more Contact IDs are invalid.")
         current = {item.salesforce_contact_id: item for item in campaign.contacts}
         requested = set(body.contact_ids)
@@ -1439,32 +1529,32 @@ async def update_campaign(campaign_id: str, body: CampaignUpdate, request: Reque
         ]
         if protected:
             raise HTTPException(409, "Contacts with completed or uncertain outreach cannot be removed from the campaign: " + ", ".join(protected))
+
+        # Existing campaign contacts are retained as-is so their delivery states,
+        # provider history and Salesforce activity are not reset by audience edits.
+        new_ids = [item for item in body.contact_ids if item not in current]
         lookback = body.lookback_days or campaign.lookback_days
-        try:
-            eligible, excluded = await validate_contacts(SalesforceClient(user, db), body.contact_ids, campaign.channel, lookback)
-        except Exception as exc:
-            raise HTTPException(422, "Contact eligibility could not be revalidated: " + str(exc))
+        eligible = []
+        excluded = []
+        sf = SalesforceClient(user, db)
+        for offset in range(0, len(new_ids), settings.max_campaign_contacts):
+            batch = new_ids[offset:offset + settings.max_campaign_contacts]
+            try:
+                batch_eligible, batch_excluded = await validate_contacts(sf, batch, campaign.channel, lookback)
+            except Exception as exc:
+                raise HTTPException(422, "New contact eligibility could not be revalidated: " + str(exc))
+            eligible.extend(batch_eligible)
+            excluded.extend(batch_excluded)
         if excluded:
             return JSONResponse(status_code=409, content={"message": "The updated selection contains ineligible contacts.", "eligible": eligible, "excluded": excluded})
         for item in eligible:
-            saved = current.get(item["salesforce_contact_id"])
-            if saved:
-                saved.salesforce_account_id = item.get("salesforce_account_id")
-                saved.first_name = item.get("first_name")
-                saved.last_name = item.get("last_name")
-                saved.email = item.get("email")
-                saved.phone = item.get("phone")
-                saved.mobile_phone = item.get("mobile_phone")
-                saved.account_name = item.get("account_name")
-                saved.account_industry = item.get("account_industry")
-            else:
-                db.add(CampaignContact(
-                    campaign_id=campaign.id, salesforce_contact_id=item["salesforce_contact_id"],
-                    salesforce_account_id=item.get("salesforce_account_id"), first_name=item.get("first_name"),
-                    last_name=item.get("last_name"), email=item.get("email"), phone=item.get("phone"),
-                    mobile_phone=item.get("mobile_phone"), account_name=item.get("account_name"),
-                    account_industry=item.get("account_industry"),
-                ))
+            db.add(CampaignContact(
+                campaign_id=campaign.id, salesforce_contact_id=item["salesforce_contact_id"],
+                salesforce_account_id=item.get("salesforce_account_id"), first_name=item.get("first_name"),
+                last_name=item.get("last_name"), email=item.get("email"), phone=item.get("phone"),
+                mobile_phone=item.get("mobile_phone"), account_name=item.get("account_name"),
+                account_industry=item.get("account_industry"),
+            ))
         for old_id, saved in current.items():
             if old_id not in requested:
                 db.delete(saved)
@@ -1485,6 +1575,7 @@ async def update_campaign(campaign_id: str, body: CampaignUpdate, request: Reque
     campaign.updated_at = datetime.now(timezone.utc)
     _audit(db, user, campaign, "CAMPAIGN_UPDATED", {
         "name_changed": body.name is not None, "contacts_changed": body.contact_ids is not None,
+        "new_contact_count": len(new_ids) if body.contact_ids is not None else 0,
         "status": body.status, "lookback_days": body.lookback_days,
     })
     db.commit()
@@ -1531,8 +1622,8 @@ async def create_or_update_cadence(campaign_id: str, body: CadenceCreate, reques
         raise HTTPException(404, "Campaign not found.")
     if campaign.channel != "EMAIL":
         raise HTTPException(409, "Email cadence is only available for email campaigns.")
-    if not campaign.contacts or len(campaign.contacts) > settings.max_campaign_contacts:
-        raise HTTPException(409, "A cadence requires between 1 and 50 saved contacts.")
+    if not campaign.contacts or len(campaign.contacts) > settings.max_campaign_audience_contacts:
+        raise HTTPException(409, "This campaign has no contacts or exceeds the configured audience capacity.")
     if campaign.status == "ARCHIVED":
         raise HTTPException(409, "Restore the archived campaign before creating a cadence.")
     if any(item.email_status in {"UNKNOWN", "SENDING"} for item in campaign.contacts):
