@@ -1048,6 +1048,119 @@ def _report_cutoff(period: str):
         raise HTTPException(422, "Report range must be 7d, 30d, 90d or all.")
     return datetime.now(timezone.utc) - timedelta(days=days)
 
+async def _salesforce_campaign_performance(user: User, db: Session, cutoff):
+    """Return campaigns that already exist in Salesforce, including ones not created here."""
+    sf = SalesforceClient(user, db)
+    try:
+        describe = await sf.describe("Campaign")
+        described = {item.get("name"): item for item in describe.get("fields", []) if item.get("name")}
+        selected = ["Id", "Name"]
+        for field_name in (
+            "Type", "Status", "IsActive", "CreatedDate", "NumberOfContacts",
+            "NumberOfLeads", "NumberSent", "NumberOfResponses", "OwnerId", "CreatedById",
+        ):
+            if field_name in described:
+                selected.append(field_name)
+
+        team_field = settings.sf_campaign_team_field.strip()
+        if team_field:
+            try:
+                team_field = valid_field(team_field)
+            except ValueError:
+                team_field = ""
+            if team_field not in described:
+                team_field = ""
+        if team_field and team_field not in selected:
+            selected.append(team_field)
+
+        owner_relation = described.get("OwnerId", {}).get("relationshipName")
+        created_by_relation = described.get("CreatedById", {}).get("relationshipName")
+        if owner_relation and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", owner_relation):
+            selected.append(owner_relation + ".Name")
+        if created_by_relation and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", created_by_relation):
+            selected.append(created_by_relation + ".Name")
+
+        where = ""
+        if cutoff:
+            where = " WHERE CreatedDate >= " + soql_literal(cutoff.isoformat())
+        soql = "SELECT " + ", ".join(dict.fromkeys(selected)) + " FROM Campaign" + where + " ORDER BY CreatedDate DESC"
+        try:
+            rows = await sf.query_all(soql, 5000)
+        except Exception:
+            # A restrictive org's relationship-field permissions must not hide
+            # campaigns that are otherwise readable.
+            fallback_fields = [name for name in (
+                "Id", "Name", "Type", "Status", "IsActive", "CreatedDate",
+                "NumberOfContacts", "NumberOfLeads", "NumberSent", "NumberOfResponses",
+            ) if name in described]
+            fallback_soql = "SELECT " + ", ".join(fallback_fields) + " FROM Campaign" + where + " ORDER BY CreatedDate DESC"
+            rows = await sf.query_all(fallback_soql, 5000)
+            team_field = ""
+
+        campaign_rows = []
+        for row in rows:
+            campaign_id = row.get("Id")
+            if not campaign_id:
+                continue
+            number_contacts = int(row.get("NumberOfContacts") or 0)
+            number_leads = int(row.get("NumberOfLeads") or 0)
+            responses = int(row.get("NumberOfResponses") or 0)
+            sent = int(row.get("NumberSent") or 0)
+            status = row.get("Status") or ("Active" if row.get("IsActive") else "Planned")
+            owner = row.get(owner_relation) if owner_relation else None
+            created_by = row.get(created_by_relation) if created_by_relation else None
+            campaign_rows.append({
+                "id": "salesforce:" + str(campaign_id),
+                "salesforce_campaign_id": campaign_id,
+                "salesforce_url": user.instance_url.rstrip("/") + "/lightning/r/Campaign/" + str(campaign_id) + "/view",
+                "name": row.get("Name") or "Unnamed Salesforce campaign",
+                "source": "Salesforce",
+                "channel": row.get("Type") or "Salesforce campaign",
+                "team": row.get(team_field) if team_field else None,
+                "owner_name": (owner or {}).get("Name") if isinstance(owner, dict) else None,
+                "created_by_name": (created_by or {}).get("Name") if isinstance(created_by, dict) else None,
+                "owner_email": None,
+                "member_count": number_contacts + number_leads,
+                "contact_count": number_contacts,
+                "lead_count": number_leads,
+                "outcome_primary": str(responses) + " responses",
+                "outcome_secondary": str(sent) + " sent",
+                "salesforce_status": status,
+                "cadence_status": None,
+                "created_at": row.get("CreatedDate"),
+                "local_campaign_id": None,
+            })
+        return campaign_rows, None
+    except Exception as exc:
+        return [], str(exc)[:500]
+
+
+async def _campaign_performance_rows(user: User, db: Session, report: dict, cutoff):
+    local_rows = report.get("campaigns", [])
+    salesforce_rows, salesforce_error = await _salesforce_campaign_performance(user, db, cutoff)
+    linked_ids = {
+        str(item.get("salesforce_campaign_id"))
+        for item in local_rows if item.get("salesforce_campaign_id")
+    }
+    salesforce_by_id = {
+        str(item.get("salesforce_campaign_id")): item for item in salesforce_rows
+    }
+    for item in local_rows:
+        linked = salesforce_by_id.get(str(item.get("salesforce_campaign_id") or ""))
+        item["source"] = "Campaign Manager"
+        item["local_campaign_id"] = item["id"]
+        item["salesforce_status"] = (
+            linked.get("salesforce_status") if linked
+            else ("Pending" if not item.get("salesforce_campaign_id") else "Synced")
+        )
+        if linked:
+            item["salesforce_url"] = linked.get("salesforce_url")
+    native_rows = [item for item in salesforce_rows if str(item.get("salesforce_campaign_id")) not in linked_ids]
+    combined = local_rows + native_rows
+    combined.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
+    return combined, salesforce_error
+
+
 def _report_payload(user: User, db: Session, period: str):
     cutoff = _report_cutoff(period)
     campaigns_query = db.query(Campaign).filter_by(user_id=user.id)
@@ -1108,17 +1221,42 @@ def _report_payload(user: User, db: Session, period: str):
         campaign_contacts = campaign.contacts
         campaign_runs = [run for run in runs if run.campaign_id == campaign.id]
         campaign_sends = [item for item in sends if item.campaign_id == campaign.id]
+        email_accepted_count = sum(1 for item in campaign_contacts if item.email_status == "ACCEPTED")
+        email_failed_count = sum(1 for item in campaign_contacts if item.email_status == "FAILED")
+        email_unknown_count = sum(1 for item in campaign_contacts if item.email_status in {"UNKNOWN", "SENDING"})
+        email_skipped_count = sum(1 for item in campaign_contacts if item.email_status == "SKIPPED")
+        call_completed_count = sum(1 for item in campaign_contacts if item.call_status == "COMPLETED")
+        call_failed_count = sum(1 for item in campaign_contacts if item.call_status == "FAILED")
+        team_value = (campaign.filters or {}).get("team") or (campaign.salesforce_fields or {}).get(settings.sf_campaign_team_field) if settings.sf_campaign_team_field else (campaign.filters or {}).get("team")
+        owner_user = campaign.owner
+        channel_outcome = (
+            (str(email_accepted_count) + " accepted",
+             str(email_failed_count) + " failed · " + str(sum(1 for item in campaign_contacts if item.email_status == "NOT_SENT")) + " queued")
+            if campaign.channel == "EMAIL" else
+            (str(call_completed_count) + " completed",
+             str(call_failed_count) + " failed · " + str(sum(1 for item in campaign_contacts if item.call_status == "NOT_STARTED")) + " queued")
+        )
         campaign_rows.append({
-            "id": campaign.id, "name": campaign.name, "channel": campaign.channel,
+            "id": campaign.id, "local_campaign_id": campaign.id,
+            "salesforce_campaign_id": campaign.salesforce_campaign_id,
+            "name": campaign.name, "channel": campaign.channel,
             "status": campaign.status, "archived": campaign.archived_at is not None,
             "created_at": campaign.created_at.isoformat(),
-            "contact_count": len(campaign_contacts),
+            "source": "Campaign Manager",
+            "team": team_value,
+            "owner_name": (owner_user.display_name or owner_user.username) if owner_user else None,
+            "created_by_name": (owner_user.display_name or owner_user.username) if owner_user else None,
+            "owner_email": owner_user.username if owner_user else None,
+            "member_count": len(campaign_contacts), "contact_count": len(campaign_contacts), "lead_count": 0,
+            "outcome_primary": channel_outcome[0], "outcome_secondary": channel_outcome[1],
+            "salesforce_status": "Pending" if not campaign.salesforce_campaign_id else ("Completed" if campaign.sync_status == "COMPLETED" else campaign.sync_status.title()),
             "account_count": len({item.salesforce_account_id for item in campaign_contacts if item.salesforce_account_id}),
-            "email_accepted": sum(1 for item in campaign_sends if item.status == "ACCEPTED"),
-            "email_failed": sum(1 for item in campaign_sends if item.status == "FAILED"),
-            "email_unknown": sum(1 for item in campaign_sends if item.status in {"UNKNOWN", "SENDING"}),
-            "call_completed": sum(1 for item in campaign_contacts if item.call_status == "COMPLETED"),
-            "call_failed": sum(1 for item in campaign_contacts if item.call_status == "FAILED"),
+            "email_accepted": email_accepted_count,
+            "email_failed": email_failed_count,
+            "email_unknown": email_unknown_count,
+            "email_skipped": email_skipped_count,
+            "call_completed": call_completed_count,
+            "call_failed": call_failed_count,
             "cadence_status": campaign.cadence.status if campaign.cadence else None,
             "cadence_runs": len(campaign_runs),
         })
@@ -1186,7 +1324,18 @@ async def report_summary(request: Request, period: str = Query("30d"), db: Sessi
 @router.get("/api/reports/analytics")
 async def report_analytics(request: Request, period: str = Query("30d"), db: Session = Depends(get_db)):
     user = require_user(request, db)
-    return _report_payload(user, db, period)
+    result = _report_payload(user, db, period)
+    combined, salesforce_error = await _campaign_performance_rows(user, db, result, _report_cutoff(period))
+    result["campaign_performance"] = combined
+    result["salesforce_campaign_error"] = salesforce_error
+    result["summary"]["campaign_count"] = len(combined)
+    result["summary"]["total_campaign_count"] = len(combined)
+    result["summary"]["active_campaign_count"] = sum(
+        1 for item in combined
+        if str(item.get("salesforce_status") or item.get("status") or "").lower()
+        not in {"archived", "completed", "inactive"}
+    )
+    return result
 
 @router.get("/api/reports/export.csv")
 async def report_export(request: Request, period: str = Query("30d"), db: Session = Depends(get_db)):
