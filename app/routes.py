@@ -866,6 +866,8 @@ async def send_campaign(campaign_id: str, body: EmailSend, request: Request, db:
     except Exception as exc:
         raise HTTPException(409, "Outlook connection verification failed: " + str(exc))
     retryable = [contact for contact in campaign.contacts if contact.email_status not in {"ACCEPTED", "UNKNOWN", "SENDING", "SKIPPED"}]
+    # Work through untouched recipients before revisiting earlier failures.
+    retryable.sort(key=lambda contact: contact.email_status == "FAILED")
     # A campaign may contain a larger audience; each manual send operation is one batch.
     retryable = retryable[:settings.max_campaign_contacts]
     if not retryable:
@@ -1016,7 +1018,10 @@ async def orum_export(campaign_id: str, request: Request, db: Session = Depends(
         raise HTTPException(409, "Only calling campaigns can be exported.")
     if not campaign.contacts:
         raise HTTPException(409, "Add contacts to this calling campaign before exporting to Orum.")
-    call_batch = [item for item in campaign.contacts if item.call_status != "COMPLETED"][:settings.max_campaign_contacts]
+    call_batch = [item for item in campaign.contacts if item.call_status != "COMPLETED"]
+    # Export untouched call recipients before returning failed contacts for retry.
+    call_batch.sort(key=lambda item: item.call_status == "FAILED")
+    call_batch = call_batch[:settings.max_campaign_contacts]
     if not call_batch:
         raise HTTPException(409, "There are no remaining contacts to export to Orum.")
     try:
